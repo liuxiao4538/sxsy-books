@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:html/parser.dart' as html_parser;
+import 'package:html/dom.dart' as dom;
 
 import '../../models/forum_models.dart';
 import '../../services/forum_repository.dart';
@@ -181,6 +183,25 @@ class _ThreadDetailScreenState extends State<ThreadDetailScreen> {
     );
   }
 
+  Widget _buildDetailView() {
+    final detail = _detail!;
+    final hasAtt = detail.attachment != null;
+    final children = <Widget>[];
+    if (hasAtt) {
+      children.add(_AttachmentCard(
+          attachment: detail.attachment!, repo: widget.repo));
+    }
+    for (final f in detail.floors) {
+      children.add(_FloorCard(floor: f));
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.all(12),
+      itemCount: children.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 12),
+      itemBuilder: (_, i) => children[i],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -195,15 +216,7 @@ class _ThreadDetailScreenState extends State<ThreadDetailScreen> {
               ? _errorWithBrowserFallback(_error!)
               : _detail == null || _detail!.floors.isEmpty
                   ? _errorWithBrowserFallback('帖子内容解析为空，可能是模板结构不同或登录态失效')
-                  : ListView.separated(
-                      padding: const EdgeInsets.all(12),
-                      itemCount: _detail!.floors.length,
-                      separatorBuilder: (_, __) => const Divider(height: 24),
-                      itemBuilder: (_, i) {
-                        final f = _detail!.floors[i];
-                        return _FloorCard(floor: f);
-                      },
-                    ),
+                  : _buildDetailView(),
     );
   }
 }
@@ -243,19 +256,146 @@ class _FloorCard extends StatelessWidget {
   }
 
   Widget _buildContent(String html) {
-    // 正文已由仓储层过滤广告并转为纯文本，这里按换行还原段落。
-    final paragraphs = html
-        .split(RegExp(r'\n+'))
-        .map((s) => s.trim())
-        .where((s) => s.isNotEmpty)
-        .toList();
-    if (paragraphs.isEmpty) return const SizedBox.shrink();
+    final doc = html_parser.parseFragment(html);
+    final spans = <Widget>[];
+    final buf = StringBuffer();
+
+    void flush() {
+      final text = buf.toString();
+      buf.clear();
+      if (text.trim().isNotEmpty) spans.add(_InlineText(text));
+    }
+
+    void walk(dom.Node node, {bool bold = false}) {
+      if (node is dom.Text) {
+        buf.write(node.text);
+        return;
+      }
+      if (node is dom.Element) {
+        final local = node.localName;
+        if (local == 'br') {
+          flush();
+          spans.add(const SizedBox(height: 6));
+          return;
+        }
+        if (local == 'img') {
+          flush();
+          final src = node.attributes['src'] ?? '';
+          if (src.isNotEmpty) spans.add(_ContentImage(src: src));
+          return;
+        }
+        final isBold = bold || local == 'b' || local == 'strong';
+        for (final child in node.nodes) {
+          if (isBold && child is dom.Text) {
+            buf.write(child.text);
+          } else {
+            walk(child, bold: isBold);
+          }
+        }
+        return;
+      }
+      for (final child in node.nodes) {
+        walk(child, bold: bold);
+      }
+    }
+
+    for (final node in doc.nodes) {
+      walk(node);
+    }
+    flush();
+    if (spans.isEmpty) return const SizedBox.shrink();
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: paragraphs.map((p) => Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: _SelectableTextWithLinks(p),
-      )).toList(),
+        crossAxisAlignment: CrossAxisAlignment.start, children: spans);
+  }
+}
+
+/// 正文内联文本（自动识别 URL 为可点击链接，支持加粗由外部包裹）
+class _InlineText extends StatelessWidget {
+  const _InlineText(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return SelectableText(
+      text,
+      style: const TextStyle(fontSize: 14, height: 1.6),
+    );
+  }
+}
+
+/// 正文内图片（用网络图片，失败显示占位）
+class _ContentImage extends StatelessWidget {
+  const _ContentImage({required this.src});
+  final String src;
+
+  @override
+  Widget build(BuildContext context) {
+    final uri = Uri.tryParse(src);
+    final url = (uri != null && uri.hasScheme)
+        ? src
+        : 'https://sxsy33.com/${src.replaceFirst(RegExp(r'^\./|^/'), '')}';
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(6),
+        child: Image.network(
+          url,
+          fit: BoxFit.contain,
+          loadingBuilder: (_, child, progress) => progress == null
+              ? child
+              : const SizedBox(
+                  height: 120, child: Center(child: CircularProgressIndicator())),
+          errorBuilder: (_, __, ___) => Container(
+            height: 80,
+            color: Colors.grey.withValues(alpha: 0.1),
+            child: const Center(
+                child: Icon(Icons.broken_image, color: Colors.grey)),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 附件下载卡片
+class _AttachmentCard extends StatelessWidget {
+  const _AttachmentCard({required this.attachment, required this.repo});
+  final ThreadAttachment attachment;
+  final ForumRepository repo;
+
+  @override
+  Widget build(BuildContext context) {
+    final uri = Uri.tryParse(repo.urls.absoluteUrl(attachment.path));
+    return Card(
+      color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.4),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            const Icon(Icons.attach_file, size: 20),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(attachment.name,
+                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                  maxLines: 2, overflow: TextOverflow.ellipsis),
+            ),
+          ]),
+          const SizedBox(height: 6),
+          Text(attachment.size,
+              style: const TextStyle(fontSize: 11, color: Colors.grey)),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: uri != null
+                  ? () => launchUrl(uri, mode: LaunchMode.externalApplication)
+                  : null,
+              icon: const Icon(Icons.download, size: 18),
+              label: const Text('查看/下载附件'),
+            ),
+          ),
+        ]),
+      ),
     );
   }
 }

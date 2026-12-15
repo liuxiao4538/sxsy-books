@@ -30,19 +30,24 @@ class ForumRepository {
   bool _isAdText(String text) =>
       _adKeywords.any((k) => text.contains(k));
 
-  /// 清洗正文 HTML：移除明显的广告块与站外推广链接。
+  /// 清洗正文 HTML：移除广告块，但保留 <img>/<br>/<p> 以还原原文排版。
   String cleanContentHtml(String html) {
-    final buffer = StringBuffer();
-    final textOnly = html.replaceAll(RegExp(r'<[^>]+>'), ' ');
-    if (_isAdText(textOnly) && textOnly.length < 120) return '';
-    // 过滤含广告关键词的整段（按 <p>/<div>/<br> 粗切）
-    for (final block in html.split(RegExp(r'</?(?:p|div|br)[^>]*>'))) {
-      final plain = block.replaceAll(RegExp(r'<[^>]+>'), ' ').trim();
-      if (plain.isEmpty || _isAdText(plain)) continue;
-      buffer.writeln(plain);
-    }
-    return buffer.toString();
+    final plain = html.replaceAll(RegExp(r'<[^>]+>'), ' ');
+    // 整段都是广告才丢弃（短文本命中关键词）
+    if (_isAdText(plain) && _cleanLen(plain) < 120) return '';
+    var out = html;
+    // 移除含广告关键词的独立 <p>/<div> 块
+    out = out.replaceAllMapped(RegExp(r'<(p|div)[^>]*>[\s\S]*?</\1>', caseSensitive: false), (m) {
+      final t = m.group(0)!.replaceAll(RegExp(r'<[^>]+>'), ' ');
+      return _isAdText(t) ? '' : m.group(0)!;
+    });
+    // 移除站外推广 <a>（保留文字）
+    out = out.replaceAllMapped(RegExp(r'<a[^>]+href="[^"]*(?:go\.php|tangxin|huangguo)[^"]*"[^>]*>([\s\S]*?)</a>', caseSensitive: false),
+        (m) => m.group(1) ?? '');
+    return out.trim();
   }
+
+  int _cleanLen(String s) => s.replaceAll(RegExp(r'\s'), '').length;
 
   // ---------- 数据用例 ----------
   Future<List<ForumCategory>> fetchCategories() async {
@@ -61,13 +66,13 @@ class ForumRepository {
     final html = await client.get(urls.relativePath(url));
     _checkLoginRequired(html);
     final detail = parsers.parseThreadDetail(html, '');
-    // 应用广告过滤
     final cleaned = detail.floors
         .map((f) => ThreadFloor(
               author: f.author,
               contentHtml: cleanContentHtml(f.contentHtml),
               floor: f.floor,
               time: f.time,
+              pid: f.pid,
             ))
         .where((f) => f.contentHtml.trim().isNotEmpty)
         .toList();
@@ -76,13 +81,51 @@ class ForumRepository {
       floors: cleaned,
       replyFormhash: detail.replyFormhash,
       replyPath: detail.replyPath,
+      attachment: detail.attachment,
     );
   }
 
-  Future<List<ForumThread>> search(String keyword) async {
+  /// 首页四栏
+  Future<List<HomeFeed>> fetchHomeFeeds() async {
+    final html = await client.get(urls.homePath());
+    _checkLoginRequired(html);
+    return parsers.parseHomeFeeds(html);
+  }
+
+  /// 首页分区分组
+  Future<List<ForumGroup>> fetchGroups() async {
+    final html = await client.get(urls.homePath());
+    _checkLoginRequired(html);
+    return parsers.parseGroups(html);
+  }
+
+  /// 用户资料
+  Future<UserProfile> fetchProfile({String? uid}) async {
+    final u = uid ?? client.currentUid ?? '';
+    final html = await client.get(
+        'home.php?mod=space&uid=$u&do=profile&mycenter=1&mobile=2');
+    _checkLoginRequired(html);
+    return parsers.parseProfile(html);
+  }
+
+  /// 签到信息（首页 signin-mbar）
+  Future<Map<String, String>> fetchSignInfo() async {
+    final html = await client.get(urls.homePath());
+    _checkLoginRequired(html);
+    return parsers.parseSignIn(html);
+  }
+
+  Future<List<ForumThread>> search(String keyword) async =>
+      (await searchWithTotal(keyword)).threads;
+
+  Future<SearchResult> searchWithTotal(String keyword) async {
     final html = await client.get(urls.searchPath(keyword));
     _checkLoginRequired(html);
-    return parsers.parseThreadList(html);
+    return SearchResult(
+      threads: parsers.parseThreadList(html),
+      total: parsers.parseSearchTotal(html),
+      keyword: keyword,
+    );
   }
 
   void _checkLoginRequired(String html) {

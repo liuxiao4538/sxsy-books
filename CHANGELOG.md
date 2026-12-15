@@ -5,6 +5,38 @@
 
 ---
 
+## [v1.6.0] — 2026-12-15（真实 DOM 深度校准 + 四栏/分区/我的页增强）
+
+> 主题：用户反馈"打开帖子仍不显示原文"等 4 类问题 + 4 项功能增改。再次用登录态 Cookie 抓取全站真实页面，逐项核查真实 DOM 后实现。
+
+### 修复 (Fixed)
+- **帖子正文仍不显示（真正根因）**：v1.5.0 只按一个悬赏帖校准到 `.postmessage`，但绝大多数小说资源帖正文在 **`div.message`**（无 `.postmessage` 子类）→ content 为 null → 白屏。现正文选择器改为 `.postmessage` 兜底到 `.message`；端到端验证 4 个不同类型帖子正文全部解析出来（502/249/817/107 字）。
+- **"我的"tab 显示"已登录用户"而非真实用户名**：从 `.userinfo .name` 解析真实用户名（Hyuou）、UID（从 cookie lastcheckfeed 推断）、用户组、积分/金钱/贡献。
+- **正文广告过滤误伤**：旧逻辑把 HTML 全转纯文本导致图片丢失；改为保留 `<img>/<br>/<p>`，只移除广告块。
+
+### 新增 (Added)
+- **首页四栏可滑动**：最新主题/最新回复/论坛热帖/精华帖子（TabBar + TabBarView），解析 `#tabs-box .swiper-slide`，每栏 10 条。
+- **首页分区**：综合区/小说区/图片区/视频区/站务区，版块按分区分组显示为 Chip。
+- **"我的"页用户组/积分/签到卡**：真实积分数据 + 签到状态（今日是否签到、连续天数），未签到显示"去签到"（跳转 `plugin.php?id=sx_signin:index`）。
+- **设置-板块屏蔽**：`BlockedForumsService` 持久化，可逐个隐藏/显示版块，首页实时过滤，支持一键恢复。
+- **正文图片渲染**：自写 HTML 轻量渲染（br/img/b/strong），图片相对路径自动补全域名，失败占位。
+- **附件下载卡**：小说资源帖显示 `.txt` 附件 + 下载按钮。
+- **搜索结果增强**：显示结果总数（"共 N 条结果"）、搜索框"修改"态、每条显示板块名/用户名/发帖时间/回复数。
+
+### 修改 (Changed)
+- `forum_models.dart`：新增 `HomeFeed`/`ForumGroup`/`UserProfile`/`ThreadAttachment`/`SearchResult`；`ForumCategory.groupName`、`ForumThread.forumName`、`ThreadFloor.pid`、`ThreadDetail.attachment`。
+- `forum_parsers.dart`：新增 `parseHomeFeeds`/`parseGroups`/`parseProfile`/`parseSignIn`/`parseSearchTotal`/附件解析；正文解析重写。
+- `forum_repository.dart`：新增 `fetchHomeFeeds`/`fetchGroups`/`fetchProfile`/`fetchSignInfo`/`searchWithTotal`；广告过滤重写。
+- `forum_client.dart`：新增 `currentUid` getter。
+- `main_shell.dart` / `home_screen.dart` / `thread_screen.dart`：UI 按上述功能重写。
+- 新增 `settings_screen.dart`、`blocked_forums_service.dart`。
+
+### 验证
+- 用登录态 Cookie（600 权限临时文件，验证后删除）抓真实页面：首页/版块/搜索/4 个不同类型帖子/用户中心/签到。
+- 直接调用项目解析器跑真实 HTML：4 帖正文全出、四栏 4 个、分区 5 个、用户资料正确、搜索字段齐全，全部 PASS。
+
+---
+
 ## [v1.5.0] — 2026-12-15（基于真实登录态 DOM 重写解析器）
 
 > 主题：用户提供浏览器 Cookie，首次抓到 sxsy33.com **登录态真实页面**，发现站点是高度定制的移动模板（class 与标准 Discuz 完全不同），据此重写全部解析器。此前解析器按标准 Discuz 模板猜测，选择器全部匹配不到，这是"搜索点击帖子加载不出内容"等问题的真正根因。

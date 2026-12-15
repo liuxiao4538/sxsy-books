@@ -48,10 +48,25 @@ class LoginResult {
 }
 
 class ForumCategory {
-  const ForumCategory({required this.name, required this.fid, this.description = ''});
+  const ForumCategory({required this.name, required this.fid, this.description = '', this.groupName = ''});
   final String name;
   final String fid;
   final String description;
+  final String groupName; // 所属分区（综合区/小说区/图片区/视频区/站务区）
+}
+
+/// 首页四栏（最新主题/最新回复/论坛热帖/精华帖子）
+class HomeFeed {
+  const HomeFeed({required this.title, required this.threads});
+  final String title;
+  final List<ForumThread> threads;
+}
+
+/// 分区（含其下版块）
+class ForumGroup {
+  const ForumGroup({required this.name, required this.categories});
+  final String name;
+  final List<ForumCategory> categories;
 }
 
 class ForumThread {
@@ -65,6 +80,7 @@ class ForumThread {
     this.lastPost = '',
     this.isNew = false,
     this.time = '',
+    this.forumName = '',
   });
   final String title;
   final String tid;
@@ -75,6 +91,7 @@ class ForumThread {
   final String lastPost;
   final bool isNew;
   final String time;
+  final String forumName; // 板块名（搜索结果显示）
 }
 
 class ThreadFloor {
@@ -98,11 +115,63 @@ class ThreadDetail {
     required this.floors,
     this.replyFormhash = '',
     this.replyPath = '',
+    this.attachment,
   });
   final String title;
   final List<ThreadFloor> floors;
   final String replyFormhash;
   final String replyPath;
+  final ThreadAttachment? attachment;
+}
+
+/// 帖子附件（小说资源帖的 txt 下载）
+class ThreadAttachment {
+  const ThreadAttachment({
+    required this.name,
+    required this.path,
+    this.size = '',
+    this.downloads = '',
+  });
+  final String name;
+  final String path;
+  final String size;
+  final String downloads;
+}
+
+/// 用户资料（我的页）
+class UserProfile {
+  const UserProfile({
+    this.username = '',
+    this.uid = '',
+    this.group = '',
+    this.credits = 0,
+    this.money = 0,
+    this.contribution = 0,
+    this.registered = '',
+    this.lastVisit = '',
+    this.signedIn = false,
+    this.signinPath = '',
+    this.signInfo = '',
+  });
+  final String username;
+  final String uid;
+  final String group;
+  final int credits;
+  final int money;
+  final int contribution;
+  final String registered;
+  final String lastVisit;
+  final bool signedIn;
+  final String signinPath;
+  final String signInfo;
+}
+
+/// 搜索结果（含统计信息）
+class SearchResult {
+  const SearchResult({required this.threads, this.total = 0, this.keyword = ''});
+  final List<ForumThread> threads;
+  final int total;
+  final String keyword;
 }
 
 /// 请求错误分类，对应 south-plus-pro 的 ForumRequestException。

@@ -21,6 +21,17 @@ class ForumClient {
 
   bool get isLoggedIn => _cookieJar.keys.any((k) => k.contains('_auth'));
 
+  /// 从 Discuz cookie 推断当前用户 uid（lastcheckfeed 值以 uid 开头）。
+  String? get currentUid {
+    for (final entry in _cookieJar.entries) {
+      if (entry.key.contains('lastcheckfeed')) {
+        final m = RegExp(r'^(\d+)').firstMatch(entry.value);
+        if (m != null) return m.group(1);
+      }
+    }
+    return null;
+  }
+
   Future<void> restoreCookies() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_cookieKey);

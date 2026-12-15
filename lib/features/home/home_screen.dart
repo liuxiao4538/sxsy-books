@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 
 import '../../models/forum_models.dart';
+import '../../services/blocked_forums_service.dart';
 import '../../services/forum_repository.dart';
 import '../../services/search_history_service.dart';
 import '../thread/thread_screen.dart';
 
-/// 首页 tab：版块列表（作为 MainShell 的子页面，不含 AppBar）
+/// 首页 tab：顶部四栏可滑动（最新主题/最新回复/论坛热帖/精华帖子）+ 下部分区版块
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.repo});
   final ForumRepository repo;
@@ -15,9 +16,11 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  List<ForumCategory> _categories = [];
+  List<HomeFeed> _feeds = [];
+  List<ForumGroup> _groups = [];
   bool _loading = true;
   String? _error;
+  final _blocked = BlockedForumsService.instance;
 
   @override
   void initState() {
@@ -31,14 +34,25 @@ class _HomeScreenState extends State<HomeScreen> {
       _error = null;
     });
     try {
-      final cats = await widget.repo.fetchCategories();
-      if (mounted) setState(() => _categories = cats);
+      final results = await Future.wait([
+        widget.repo.fetchHomeFeeds(),
+        widget.repo.fetchGroups(),
+        _blocked.init(),
+      ]);
+      if (mounted) {
+        setState(() {
+          _feeds = results[0] as List<HomeFeed>;
+          _groups = results[1] as List<ForumGroup>;
+        });
+      }
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
     } finally {
       if (mounted) setState(() => _loading = false);
     }
   }
+
+  bool _visible(ForumCategory c) => !_blocked.isBlocked(c.fid);
 
   @override
   Widget build(BuildContext context) {
@@ -48,7 +62,7 @@ class _HomeScreenState extends State<HomeScreen> {
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Icon(Icons.lock_outline, size: 48, color: Colors.grey),
+            const Icon(Icons.lock_outline, size: 48, color: Colors.grey),
             const SizedBox(height: 12),
             Text(_error!, textAlign: TextAlign.center),
             const SizedBox(height: 12),
@@ -61,39 +75,148 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       );
     }
-    if (_categories.isEmpty) {
-      return const Center(child: Text('未解析到版块，站点结构可能已变化'));
-    }
     return RefreshIndicator(
       onRefresh: _load,
-      child: ListView.separated(
-        padding: const EdgeInsets.all(12),
-        itemCount: _categories.length,
-        separatorBuilder: (_, __) => const SizedBox(height: 8),
-        itemBuilder: (_, i) {
-          final c = _categories[i];
-          return Card(
-            child: ListTile(
-              leading: CircleAvatar(child: Text('${i + 1}')),
-              title: Text(c.name),
-              subtitle: Text('fid=${c.fid}'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => ThreadListScreen(
-                      repo: widget.repo, fid: c.fid, title: c.name),
+      child: ListView(
+        padding: const EdgeInsets.only(bottom: 24),
+        children: [
+          if (_feeds.isNotEmpty) _feedSection(),
+          _groupsSection(),
+        ],
+      ),
+    );
+  }
+
+  Widget _feedSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text('速览',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+              Text('共 ${_feeds.length} 栏',
+                  style: const TextStyle(color: Colors.grey, fontSize: 12)),
+            ],
+          ),
+        ),
+        SizedBox(
+          height: 300,
+          child: DefaultTabController(
+            length: _feeds.length,
+            child: Column(
+              children: [
+                TabBar(
+                  isScrollable: true,
+                  tabs: _feeds.map((f) => Tab(text: f.title)).toList(),
+                ),
+                Expanded(
+                  child: TabBarView(
+                    children: _feeds.map((f) => _feedList(f)).toList(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _feedList(HomeFeed feed) {
+    if (feed.threads.isEmpty) {
+      return const Center(child: Text('暂无内容'));
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      itemCount: feed.threads.length,
+      separatorBuilder: (_, __) => const Divider(height: 1),
+      itemBuilder: (_, i) {
+        final t = feed.threads[i];
+        return ListTile(
+          dense: true,
+          title: Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+          trailing: t.time.isNotEmpty
+              ? Text(t.time,
+                  style: const TextStyle(fontSize: 11, color: Colors.grey))
+              : null,
+          onTap: () => _openThread(t),
+        );
+      },
+    );
+  }
+
+  Widget _groupsSection() {
+    final visibleGroups = _groups
+        .map((g) => ForumGroup(
+              name: g.name,
+              categories: g.categories.where(_visible).toList(),
+            ))
+        .where((g) => g.categories.isNotEmpty)
+        .toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Padding(
+          padding: EdgeInsets.fromLTRB(16, 20, 16, 8),
+          child: Text('热门版块',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+        ),
+        for (final g in visibleGroups)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Card(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(g.name,
+                        style: const TextStyle(
+                            fontSize: 15, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: g.categories
+                          .map((c) => ActionChip(
+                                label: Text(c.name),
+                                onPressed: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => ThreadListScreen(
+                                        repo: widget.repo,
+                                        fid: c.fid,
+                                        title: c.name),
+                                  ),
+                                ),
+                              ))
+                          .toList(),
+                    ),
+                  ],
                 ),
               ),
             ),
-          );
-        },
+          ),
+      ],
+    );
+  }
+
+  void _openThread(ForumThread t) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ThreadDetailScreen(
+            repo: widget.repo, url: t.url, title: t.title),
       ),
     );
   }
 }
 
-/// 搜索 tab：搜索框 + 搜索历史 + 结果
+/// 搜索 tab：搜索框 + 搜索历史 + 结果（板块/用户/时间/回复/总数）
 class SearchTab extends StatefulWidget {
   const SearchTab({super.key, required this.repo});
   final ForumRepository repo;
@@ -105,6 +228,8 @@ class SearchTab extends StatefulWidget {
 class _SearchTabState extends State<SearchTab> {
   final _controller = TextEditingController();
   List<ForumThread> _results = [];
+  int _total = 0;
+  String _keyword = '';
   bool _loading = false;
   bool _searched = false;
   String? _error;
@@ -131,8 +256,12 @@ class _SearchTabState extends State<SearchTab> {
       _error = null;
     });
     try {
-      final r = await widget.repo.search(key);
-      if (mounted) setState(() => _results = r);
+      final r = await widget.repo.searchWithTotal(key);
+      if (mounted) setState(() {
+        _results = r.threads;
+        _total = r.total;
+        _keyword = key;
+      });
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
     } finally {
@@ -145,10 +274,7 @@ class _SearchTabState extends State<SearchTab> {
       context,
       MaterialPageRoute(
         builder: (_) => ThreadDetailScreen(
-          repo: widget.repo,
-          url: t.url,
-          title: t.title,
-        ),
+            repo: widget.repo, url: t.url, title: t.title),
       ),
     );
   }
@@ -158,26 +284,42 @@ class _SearchTabState extends State<SearchTab> {
     return Column(children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-        child: Row(children: [
-          Expanded(
-            child: TextField(
-              controller: _controller,
-              decoration: const InputDecoration(
-                  labelText: '搜索书名 / 关键词', border: OutlineInputBorder()),
-              onSubmitted: (_) => _search(),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(children: [
+            const Icon(Icons.search, size: 20),
+            const SizedBox(width: 8),
+            Expanded(
+              child: TextField(
+                controller: _controller,
+                decoration: InputDecoration(
+                  hintText: '搜索书名 / 关键词',
+                  border: InputBorder.none,
+                  suffix: _searched
+                      ? TextButton(
+                          onPressed: () => _search(),
+                          child: const Text('修改'),
+                        )
+                      : null,
+                ),
+                onSubmitted: (_) => _search(),
+              ),
             ),
-          ),
-          const SizedBox(width: 8),
-          IconButton.filled(
-            onPressed: () => _search(),
-            icon: _loading
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2))
-                : const Icon(Icons.search),
-          ),
-        ]),
+            IconButton(
+              icon: _loading
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.search),
+              onPressed: () => _search(),
+            ),
+          ]),
+        ),
       ),
       if (_error != null)
         Padding(
@@ -198,18 +340,39 @@ class _SearchTabState extends State<SearchTab> {
     if (_results.isEmpty) {
       return const Center(child: Text('没有找到相关结果'));
     }
-    return ListView.separated(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      itemCount: _results.length,
-      separatorBuilder: (_, __) => const Divider(height: 1),
-      itemBuilder: (_, i) {
-        final t = _results[i];
-        return ListTile(
-          title: Text(t.title, maxLines: 2, overflow: TextOverflow.ellipsis),
-          subtitle: Text(t.author),
-          onTap: () => _openThread(t),
-        );
-      },
+    return Column(children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Text(
+            _total > 0 ? '共 $_total 条结果 · 第 1 页' : '找到 ${_results.length} 条结果',
+            style: const TextStyle(color: Colors.grey, fontSize: 13),
+          ),
+        ),
+      ),
+      Expanded(
+        child: ListView.separated(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          itemCount: _results.length,
+          separatorBuilder: (_, __) => const Divider(height: 1),
+          itemBuilder: (_, i) => _resultTile(_results[i]),
+        ),
+      ),
+    ]);
+  }
+
+  Widget _resultTile(ForumThread t) {
+    final meta = <String>[
+      if (t.forumName.isNotEmpty) t.forumName,
+      if (t.author.isNotEmpty) t.author,
+      if (t.time.isNotEmpty) t.time,
+      '${t.replies} 回复',
+    ].join(' · ');
+    return ListTile(
+      title: Text(t.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+      subtitle: Text(meta, style: const TextStyle(fontSize: 12)),
+      onTap: () => _openThread(t),
     );
   }
 
