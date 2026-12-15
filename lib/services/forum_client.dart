@@ -38,23 +38,32 @@ class ForumClient {
   }
 
   void _storeCookies(http.Response response) {
-    final raw = response.headers['set-cookie'];
-    if (raw == null) return;
-    // 处理多个 Set-Cookie（http 包会合并，用逗号+空格切分）
-    for (final part in raw.split(',')) {
-      final segment = part.split(';').first.trim();
-      final idx = segment.indexOf('=');
-      if (idx <= 0) continue;
-      final name = segment.substring(0, idx).trim();
-      final value = segment.substring(idx + 1).trim();
-      if (name.isEmpty) continue;
-      if (value.isEmpty) {
-        _cookieJar.remove(name);
-      } else {
-        _cookieJar[name] = value;
+    // 用 headersSplitValues 拿到逐个拆好的 Set-Cookie（http≥1.6 支持），
+    // 再用 Cookie.fromSetCookieValue 正确解析含逗号日期的 expires 属性，
+    // 避免把 "Thu, 14 Jan" 或 "Max-Age" 误当成 cookie。
+    final values = response.headersSplitValues['set-cookie'];
+    if (values == null || values.isEmpty) return;
+    // 兼容低版本 http（无 headersSplitValues 时）的兜底
+    final list = values.isNotEmpty
+        ? values
+        : (response.headers['set-cookie']?.split(_cookieSplitter) ?? const <String>[]);
+    for (final value in list) {
+      try {
+        final cookie = Cookie.fromSetCookieValue(value);
+        if (cookie.name.isEmpty) continue;
+        if (cookie.value.isEmpty) {
+          _cookieJar.remove(cookie.name);
+        } else {
+          _cookieJar[cookie.name] = cookie.value;
+        }
+      } catch (_) {
+        // 单个畸形 cookie 不影响其它
       }
     }
   }
+
+  // 逗号+空格分隔的 set-cookie 头（兜底用）
+  static final _cookieSplitter = RegExp(r',(?=\s*[^;,=\s]+\s*=)');
 
   String get _cookieHeader => _cookieJar.entries
       .map((e) => '${e.key}=${e.value}')

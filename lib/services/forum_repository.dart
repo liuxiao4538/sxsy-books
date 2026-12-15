@@ -86,8 +86,14 @@ class ForumRepository {
   }
 
   void _checkLoginRequired(String html) {
-    if (html.contains('name="seccodeverify"') &&
-        html.contains('member.php?mod=logging')) {
+    // Discuz 登录页的验证码字段是 JS 动态注入的，原始 HTML 里没有
+    // name="seccodeverify"，不能用它判断。改用稳定的登录表单标记。
+    final isLoginPage = html.contains('id="loginform"') ||
+        (html.contains('member.php?mod=logging') &&
+            html.contains('name="username"')) ||
+        (html.contains('<title>') && html.contains('登录') &&
+            html.contains('Discuz'));
+    if (isLoginPage) {
       throw const ForumRequestException(
           ForumRequestKind.loginRequired, '登录状态已失效，请重新登录');
     }

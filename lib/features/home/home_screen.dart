@@ -193,7 +193,16 @@ class _SearchTabState extends State<SearchTab> {
                     return ListTile(
                       title: Text(t.title),
                       subtitle: Text(t.author),
-                      onTap: () {},
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => ThreadDetailScreen(
+                            repo: widget.repo,
+                            url: t.url,
+                            title: t.title,
+                          ),
+                        ),
+                      ),
                     );
                   },
                 ),
