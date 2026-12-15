@@ -1,4 +1,6 @@
-// 我的回复：APP 内回复后本地留档，同时尽力提交到站点。
+// 我的回复：APP 内回复后本地留档，同时提交到站点。
+// 判定站点是否成功必须看 HTTP 状态码 + Location：Discuz 成功时 301 跳帖子页，
+// http 包默认不跟随重定向、body 为空，仅看正文会误把成功当成失败。
 import 'package:html/parser.dart' as html_parser;
 
 import '../models/forum_models.dart';
@@ -59,19 +61,37 @@ class ReplyService extends LocalListStore<ReplyItem> {
         }
       }
 
-      final resp = await client.post(
+      final (status, body, location) = await client.postDetailed(
         urls.relativePath(action),
         fields,
         referer: client.uri(formPath).toString(),
       );
-      final ok = !resp.contains('登录') &&
-          !resp.contains('抱歉') &&
-          !resp.contains('错误') &&
-          (resp.contains('thread-') ||
-              resp.contains('mod=viewthread') ||
-              resp.contains('回复发布成功') ||
-              resp.contains('postreply'));
-      return ok ? (true, '回复已发布') : (false, '已本地留档，站点未确认发布');
+
+      // Discuz 发帖成功后返回 301/302 跳到帖子页（Location 带 viewthread/pid），
+      // 且 http 包默认不跟随重定向 → body 为空。必须按状态码 + Location 判定，
+      // 否则会把"已发布成功"误报成"站点未确认发布"。
+      final redirectedToThread = location.contains('viewthread') ||
+          location.contains('pid=') ||
+          location.contains('thread-');
+      if ((status == 301 || status == 302) && redirectedToThread) {
+        return (true, '回复已发布');
+      }
+
+      // 少数站点直接 200 返回成功页或帖子正文（含新回复），作为兜底。
+      final bodyOk = !body.contains('登录') &&
+          !body.contains('抱歉') &&
+          !body.contains('错误') &&
+          (body.contains('thread-') ||
+              body.contains('mod=viewthread') ||
+              body.contains('回复发布成功') ||
+              body.contains('postreply') ||
+              body.contains(message.trim()));
+      if (status == 200 && bodyOk) return (true, '回复已发布');
+
+      // 失败：优先展示站点真实提示（如"页面已过期，本次内容未提交"）。
+      final notice = client.extractNotice(body);
+      final reason = notice.isNotEmpty ? notice : '站点未确认发布(HTTP $status)';
+      return (false, '已本地留档，$reason');
     } catch (e) {
       return (false, '已本地留档，站点提交失败：$e');
     }

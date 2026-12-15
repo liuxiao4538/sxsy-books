@@ -142,6 +142,16 @@ class ForumClient {
 
   Future<String> post(String path, Map<String, String> fields,
       {String? referer}) async {
+    final r = await postDetailed(path, fields, referer: referer);
+    return r.$2;
+  }
+
+  /// POST 并返回 (状态码, 正文, Location)。供需要区分 301/302 跳转的场景使用：
+  /// Discuz 回复/发帖成功后返回 301 跳到帖子页，而 http 包默认不跟随重定向、
+  /// body 为空——只看正文会把"发布成功"误判为失败。
+  Future<(int, String, String)> postDetailed(
+      String path, Map<String, String> fields,
+      {String? referer}) async {
     await _pace();
     final target = uri(path);
     try {
@@ -155,11 +165,18 @@ class ForumClient {
       );
       _storeCookies(response);
       await _persistCookies();
-      return _decode(response);
+      return (
+        response.statusCode,
+        _decode(response),
+        response.headers['location'] ?? ''
+      );
     } on SocketException catch (e) {
       throw ForumRequestException(ForumRequestKind.network, '网络连接失败：$e');
     }
   }
+
+  /// 从 Discuz 提示页提取站点真实提示文案（供回复失败时展示）。
+  String extractNotice(String html) => _extractHtmlNotice(html);
 
   /// 从 Discuz 提示页里提取用户可读的提示文字（jump_c / alert / mbn 区）。
   String _extractHtmlNotice(String html) {
