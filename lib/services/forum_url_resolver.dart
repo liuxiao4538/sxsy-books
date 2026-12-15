@@ -1,0 +1,79 @@
+// URL → 语义目标分类器：整个逆向体系的枢纽（复用 south-plus-pro 的核心设计）。
+import '../models/forum_models.dart';
+
+class ForumUrlResolver {
+  ForumUrlResolver(this.site);
+  final ForumSite site;
+
+  static final _threadStatic = RegExp(r'thread-(\d+)-(\d+)-(\d+)\.html');
+  static final _fidPattern = RegExp(r'fid[-=](\d+)');
+  static final _uidPattern = RegExp(r'(?:uid|space-uid)-(\d+)');
+
+  bool isForumUrl(String value) {
+    final uri = Uri.tryParse(value);
+    if (uri == null) return false;
+    if (uri.hasScheme && !['http', 'https'].contains(uri.scheme)) return false;
+    final host = uri.host.isEmpty ? site.host : uri.host;
+    return host == site.host || host.endsWith('.${site.host}');
+  }
+
+  Uri get baseUri => site.baseUri;
+
+  String absoluteUrl(String href) {
+    if (href.isEmpty) return '';
+    final uri = Uri.tryParse(href);
+    if (uri == null) return href;
+    return uri.hasScheme ? uri.toString() : baseUri.resolve(href).toString();
+  }
+
+  String relativePath(String url) {
+    final uri = Uri.tryParse(absoluteUrl(url));
+    if (uri == null) return url;
+    return '${uri.path}${uri.hasQuery ? '?${uri.query}' : ''}';
+  }
+
+  bool isThreadHref(String href) =>
+      _threadStatic.hasMatch(href) ||
+      href.contains('mod=viewthread') ||
+      href.contains('read.php');
+
+  bool isBoardHref(String href) =>
+      href.contains('mod=forumdisplay') || href.contains('forumdisplay.php');
+
+  bool isUserHref(String href) =>
+      href.contains('mod=space') || _uidPattern.hasMatch(href);
+
+  String? tidFromHref(String href) {
+    final m = _threadStatic.firstMatch(href);
+    if (m != null) return m.group(1);
+    final uri = Uri.tryParse(absoluteUrl(href));
+    return uri?.queryParameters['tid'];
+  }
+
+  String? fidFromHref(String href) => _fidPattern.firstMatch(href)?.group(1);
+
+  String? uidFromHref(String href) {
+    final m = _uidPattern.firstMatch(href);
+    if (m != null) return m.group(1);
+    final uri = Uri.tryParse(absoluteUrl(href));
+    return uri?.queryParameters['uid'];
+  }
+
+  String threadDetailPath(String url, {int page = 1}) {
+    final tid = tidFromHref(url);
+    if (tid == null) return relativePath(url);
+    // 伪静态：thread-{tid}-{page}-1.html
+    return 'thread-$tid-$page-1.html';
+  }
+
+  String boardPath(String fid, {int page = 1}) =>
+      'forum.php?mod=forumdisplay&fid=$fid&page=$page';
+
+  String searchPath(String keyword) =>
+      'search.php?mod=forum&searchsubmit=yes&srchtxt=${Uri.encodeComponent(keyword)}';
+
+  String captchaPath(String update, String idhash) =>
+      'misc.php?mod=seccode&update=$update&idhash=$idhash';
+
+  String homePath() => 'forum.php';
+}
