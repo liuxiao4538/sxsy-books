@@ -156,6 +156,31 @@ class _ThreadDetailScreenState extends State<ThreadDetailScreen> {
     }
   }
 
+  /// 解析失败时的兜底：显示原因 + 用浏览器打开原帖
+  Widget _errorWithBrowserFallback(String message) {
+    final uri = Uri.tryParse(widget.repo.urls.absoluteUrl(widget.url));
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(28),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Icon(Icons.article_outlined, size: 52, color: Colors.grey),
+          const SizedBox(height: 14),
+          Text(message, textAlign: TextAlign.center),
+          const SizedBox(height: 20),
+          if (uri != null)
+            ElevatedButton.icon(
+              onPressed: () =>
+                  launchUrl(uri, mode: LaunchMode.externalApplication),
+              icon: const Icon(Icons.open_in_browser),
+              label: const Text('用浏览器打开原帖'),
+            ),
+          const SizedBox(height: 8),
+          TextButton(onPressed: _load, child: const Text('重试')),
+        ]),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -167,9 +192,9 @@ class _ThreadDetailScreenState extends State<ThreadDetailScreen> {
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
-              ? Center(child: Text(_error!))
+              ? _errorWithBrowserFallback(_error!)
               : _detail == null || _detail!.floors.isEmpty
-                  ? const Center(child: Text('没有可显示的内容'))
+                  ? _errorWithBrowserFallback('帖子内容解析为空，可能是模板结构不同或登录态失效')
                   : ListView.separated(
                       padding: const EdgeInsets.all(12),
                       itemCount: _detail!.floors.length,

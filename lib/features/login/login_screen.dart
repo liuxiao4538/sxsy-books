@@ -7,9 +7,15 @@ import '../../services/forum_repository.dart';
 import '../../services/theme_service.dart';
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key, required this.repo, required this.onLoggedIn});
+  const LoginScreen({
+    super.key,
+    required this.repo,
+    required this.onLoggedIn,
+    required this.onGuest,
+  });
   final ForumRepository repo;
   final VoidCallback onLoggedIn;
+  final VoidCallback onGuest;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -162,6 +168,12 @@ class _LoginScreenState extends State<LoginScreen> {
           Text(_error ?? '', textAlign: TextAlign.center),
           const SizedBox(height: 16),
           ElevatedButton(onPressed: _load, child: const Text('重试')),
+          const SizedBox(height: 12),
+          TextButton.icon(
+            onPressed: widget.onGuest,
+            icon: const Icon(Icons.person_off_outlined),
+            label: const Text('游客免登录进入'),
+          ),
         ],
       );
 
@@ -284,6 +296,22 @@ class _LoginScreenState extends State<LoginScreen> {
         TextButton(
             onPressed: _captchaRefreshing ? null : _refreshCaptcha,
             child: const Text('换一张验证码')),
+        const SizedBox(height: 16),
+        const Divider(),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: widget.onGuest,
+          icon: const Icon(Icons.person_off_outlined),
+          label: const Text('游客免登录进入'),
+          style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 12)),
+        ),
+        const Padding(
+          padding: EdgeInsets.only(top: 6),
+          child: Text('游客模式可浏览界面，查看内容需登录账号',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 11, color: Colors.grey)),
+        ),
       ],
     );
   }

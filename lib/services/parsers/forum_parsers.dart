@@ -1,5 +1,6 @@
 // 页面解析器：基于标准 Discuz! X3.5 默认模板结构。
 // 站点真实内容页需登录后才可见，故选择器以公开模板为准，实际可据页面微调。
+import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 
 import '../../models/forum_models.dart';
@@ -83,18 +84,33 @@ class ForumParsers {
             fallbackTitle);
 
     final floors = <ThreadFloor>[];
-    final posts = doc.querySelectorAll('#postlist > div[id^="post_"], .post');
+    // 覆盖 PC 模板(#postlist>div[id^=post_])、移动模板(.post/.pl)、wap 模板等多种结构
+    var posts = doc.querySelectorAll(
+        '#postlist > div[id^="post_"], #postlist .post, .post, .pl, div[id^="post_"]');
+    if (posts.isEmpty) {
+      // 兜底：直接找所有正文容器
+      posts = doc.querySelectorAll('.t_fsz, .postcontent, td.t_f');
+    }
     for (final post in posts) {
       final author = _clean(
-          post.querySelector('.authi a, .author a, a.xw1')?.text ?? '');
-      final content = post.querySelector('.t_f, .postcontent, td.t_f');
-      final time = _clean(post.querySelector('.authi .xw1, .postinfo')?.text ?? '');
+          post.querySelector('.authi a, .author a, a.xw1, .pl .authi a')?.text ?? '');
+      // 正文容器可能就是 post 本身，也可能在内部
+      dom.Element? content = post.querySelector('.t_f, .postcontent, td.t_f, .pct, .message');
+      if (content == null &&
+          (post.classes.contains('t_f') ||
+              post.classes.contains('postcontent') ||
+              post.localName == 'td')) {
+        content = post;
+      }
+      final time = _clean(post.querySelector('.authi .xw1, .postinfo, .pti')?.text ?? '');
       final id = post.attributes['id'] ?? '';
       final floor = int.tryParse(id.replaceFirst(RegExp(r'post_'), '')) ?? floors.length + 1;
-      if (content == null) continue;
+      // 仍找不到专门正文容器时，用 post 自身内容兜底（避免整帖丢失）
+      final html = content?.innerHtml ?? post.innerHtml;
+      if (html.trim().isEmpty) continue;
       floors.add(ThreadFloor(
         author: author,
-        contentHtml: content.innerHtml,
+        contentHtml: html,
         floor: floor,
         time: time,
       ));

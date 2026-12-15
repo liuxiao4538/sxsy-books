@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 
 import 'services/forum_repository.dart';
+import 'services/search_history_service.dart';
 import 'services/theme_service.dart';
 import 'features/login/login_screen.dart';
-import 'features/home/home_screen.dart';
+import 'features/home/main_shell.dart';
 
 class SxsyApp extends StatefulWidget {
   const SxsyApp({super.key, required this.repo});
@@ -15,6 +16,7 @@ class SxsyApp extends StatefulWidget {
 
 class _SxsyAppState extends State<SxsyApp> {
   bool _loggedIn = false;
+  bool _guest = false;
   bool _checking = true;
 
   @override
@@ -27,6 +29,7 @@ class _SxsyAppState extends State<SxsyApp> {
     await Future.wait([
       widget.repo.init(),
       ThemeService.instance.init(),
+      SearchHistoryService.instance.init(),
     ]);
     if (mounted) {
       setState(() {
@@ -36,8 +39,27 @@ class _SxsyAppState extends State<SxsyApp> {
     }
   }
 
+  void _enterGuest() => setState(() {
+        _guest = true;
+        _loggedIn = false;
+      });
+
+  void _onLoggedIn() => setState(() {
+        _loggedIn = true;
+        _guest = false;
+      });
+
+  void _exitToLogin() {
+    widget.repo.logout();
+    setState(() {
+      _loggedIn = false;
+      _guest = false;
+    });
+  }
+
   ThemeData _buildTheme(Brightness brightness) {
-    final scheme = ColorScheme.fromSeed(seedColor: Colors.teal, brightness: brightness);
+    final scheme =
+        ColorScheme.fromSeed(seedColor: Colors.teal, brightness: brightness);
     return ThemeData(
       colorScheme: scheme,
       useMaterial3: true,
@@ -63,14 +85,16 @@ class _SxsyAppState extends State<SxsyApp> {
           themeMode: themeMode,
           home: _checking
               ? const Scaffold(body: Center(child: CircularProgressIndicator()))
-              : _loggedIn
-                  ? HomeScreen(
+              : (_loggedIn || _guest)
+                  ? MainShell(
                       repo: widget.repo,
-                      onLogout: () => setState(() => _loggedIn = false),
+                      guest: _guest,
+                      onExit: _exitToLogin,
                     )
                   : LoginScreen(
                       repo: widget.repo,
-                      onLoggedIn: () => setState(() => _loggedIn = true),
+                      onLoggedIn: _onLoggedIn,
+                      onGuest: _enterGuest,
                     ),
         );
       },
