@@ -5,6 +5,30 @@
 
 ---
 
+## [v1.9.8] — 2026-12-15（收藏即时刷新 / 收藏图标配色）
+
+主题：修复「帖子详情页点收藏后，必须离开 APP 或重启才在收藏列表出现」；收藏按钮改为主题底色 + 星标灰/黄两态。
+
+### 修复
+- 收藏列表不即时刷新：根因是 `FavoriteTab` 只在 `initState()` 把 `FavoriteService.items` 拷贝成一份快照，帖子详情页收藏/取消收藏只改了 Service 内部列表与 SharedPreferences，仍存活的收藏 tab 收不到通知，快照一直旧的 → 只能靠重启 APP 重建 tab 才重新读到。改为 `FavoriteService` 暴露 `revision`（ValueNotifier），`init/add/remove/clear` 后自增；`FavoriteTab` 用 `ValueListenableBuilder` 监听并每次直接读 `_service.items`，收藏/取消收藏后立即在收藏界面看到结果，无需离开或重启。
+
+### 修改
+- 帖子详情右下角悬浮收藏按钮：`backgroundColor` 由「已收藏 amber / 未收藏 white」两种底色改为固定 `Theme.of(context).colorScheme.primary`（主题色，收藏前后不变）
+- 星标图标颜色：未收藏 `Colors.grey`（灰），已收藏 `Colors.amber`（黄）；tooltip 仍为「收藏 / 取消收藏」
+
+### 新增
+- `FavoriteService.revision` 变更通知机制（供收藏 tab 及其他需要即时感知收藏变化的界面复用）
+
+### 删除
+- `FavoriteTab` 内部缓存的 `_items` 快照字段与从未被调用的 `refresh()` 方法（改为实时读取 + revision 驱动）
+
+### 校验
+- `tool/qa_v198.dart` 覆盖 revision 自增、收藏增删后即时读取、星标颜色两态，全通过
+- `flutter analyze` 0 error；v1.9.3–v1.9.7 QA 回归全通过
+- release APK：versionCode 18 / versionName 1.9.8
+
+---
+
 ## [v1.9.7] — 2026-12-15（帖子楼层全加载 / 搜索翻页 / 收藏回复悬浮按钮）
 
 主题：修复帖子只显示10楼、搜索只显示前20条；按截图把收藏/回复改为右下角悬浮按钮。

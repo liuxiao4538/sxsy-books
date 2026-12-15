@@ -16,24 +16,17 @@ class FavoriteTab extends StatefulWidget {
 
 class _FavoriteTabState extends State<FavoriteTab> {
   final _service = FavoriteService.instance;
-  List<FavoriteItem> _items = [];
 
   @override
   void initState() {
     super.initState();
-    _service.init().then((_) {
-      if (mounted) setState(() => _items = _service.items);
-    });
-  }
-
-  /// 供外部（帖子详情收藏后）回到此 tab 时刷新。
-  void refresh() {
-    if (mounted) setState(() => _items = _service.items);
+    // 结果不再缓存到本 State：Service 的 revision 变化会自动重建下方列表。
+    // 这样帖子详情页收藏/取消收藏后，回到收藏 tab 立即看到最新数据。
+    _service.init();
   }
 
   Future<void> _remove(FavoriteItem item) async {
     await _service.remove(item.tid);
-    if (mounted) setState(() => _items = _service.items);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('已取消收藏：${item.title}')));
@@ -55,48 +48,51 @@ class _FavoriteTabState extends State<FavoriteTab> {
 
   @override
   Widget build(BuildContext context) {
-    if (_items.isEmpty) {
-      return const Center(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Icon(Icons.star_border, size: 64, color: Colors.grey),
-          SizedBox(height: 16),
-          Text('还没有收藏', style: TextStyle(fontSize: 18)),
-          SizedBox(height: 8),
-          Text('在帖子详情页点"收藏"即可加入这里',
-              style: TextStyle(color: Colors.grey, fontSize: 13)),
-        ]),
-      );
-    }
-    return RefreshIndicator(
-      onRefresh: () async {
-        await _service.init();
-        if (mounted) setState(() => _items = _service.items);
-      },
-      child: ListView.separated(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
-        itemCount: _items.length,
-        separatorBuilder: (_, __) => const SizedBox(height: 1),
-        itemBuilder: (_, i) {
-          final item = _items[i];
-          return Card(
-            child: ListTile(
-              leading: const Icon(Icons.star, color: Colors.amber),
-              title: Text(item.title,
-                  maxLines: 2, overflow: TextOverflow.ellipsis),
-              subtitle: item.forumName.isNotEmpty
-                  ? Text(item.forumName,
-                      style: const TextStyle(fontSize: 12))
-                  : null,
-              trailing: IconButton(
-                icon: const Icon(Icons.delete_outline, size: 20),
-                tooltip: '取消收藏',
-                onPressed: () => _remove(item),
-              ),
-              onTap: () => _open(item),
-            ),
+    return ValueListenableBuilder<int>(
+      valueListenable: _service.revision,
+      builder: (_, __, ___) {
+        final items = _service.items;
+        if (items.isEmpty) {
+          return const Center(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.star_border, size: 64, color: Colors.grey),
+              SizedBox(height: 16),
+              Text('还没有收藏', style: TextStyle(fontSize: 18)),
+              SizedBox(height: 8),
+              Text('在帖子详情页点"收藏"即可加入这里',
+                  style: TextStyle(color: Colors.grey, fontSize: 13)),
+            ]),
           );
-        },
-      ),
+        }
+        return RefreshIndicator(
+          onRefresh: _service.init,
+          child: ListView.separated(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
+            itemCount: items.length,
+            separatorBuilder: (_, __) => const SizedBox(height: 1),
+            itemBuilder: (_, i) {
+              final item = items[i];
+              return Card(
+                child: ListTile(
+                  leading: const Icon(Icons.star, color: Colors.amber),
+                  title: Text(item.title,
+                      maxLines: 2, overflow: TextOverflow.ellipsis),
+                  subtitle: item.forumName.isNotEmpty
+                      ? Text(item.forumName,
+                          style: const TextStyle(fontSize: 12))
+                      : null,
+                  trailing: IconButton(
+                    icon: const Icon(Icons.delete_outline, size: 20),
+                    tooltip: '取消收藏',
+                    onPressed: () => _remove(item),
+                  ),
+                  onTap: () => _open(item),
+                ),
+              );
+            },
+          ),
+        );
+      },
     );
   }
 }

@@ -342,11 +342,12 @@ class _ThreadDetailScreenState extends State<ThreadDetailScreen> {
       children: [
         FloatingActionButton.small(
           heroTag: 'fav',
-          backgroundColor: _isFavorite ? Colors.amber : Colors.white,
+          // 格子固定为主题色，收藏前后不变化；只有星标颜色随状态变化。
+          backgroundColor: Theme.of(context).colorScheme.primary,
           onPressed: _toggleFavorite,
           tooltip: _isFavorite ? '取消收藏' : '收藏',
           child: Icon(Icons.star,
-              color: _isFavorite ? Colors.white : Colors.amber),
+              color: _isFavorite ? Colors.amber : Colors.grey),
         ),
         const SizedBox(height: 12),
         FloatingActionButton(
