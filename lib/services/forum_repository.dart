@@ -3,7 +3,12 @@ import '../models/forum_models.dart';
 import 'forum_client.dart';
 import 'forum_url_resolver.dart';
 import 'login_service.dart';
+import 'favorite_service.dart';
+import 'history_service.dart';
 import 'parsers/forum_parsers.dart';
+import 'profile_cache_service.dart';
+import 'reply_service.dart';
+import 'sign_in_service.dart';
 
 class ForumRepository {
   ForumRepository({ForumSite? site})
@@ -12,6 +17,8 @@ class ForumRepository {
     client = ForumClient(this.site);
     login = LoginService(client, urls);
     parsers = ForumParsers(urls);
+    signIn = SignInService(client, urls);
+    reply = ReplyService(client, urls);
   }
 
   final ForumSite site;
@@ -19,8 +26,22 @@ class ForumRepository {
   late final ForumClient client;
   late final LoginService login;
   late final ForumParsers parsers;
+  late final SignInService signIn;
+  late final ReplyService reply;
 
-  Future<void> init() => client.restoreCookies();
+  FavoriteService get favorites => FavoriteService.instance;
+  HistoryService get history => HistoryService.instance;
+  ProfileCacheService get profileCache => ProfileCacheService.instance;
+
+  Future<void> init() async {
+    await client.restoreCookies();
+    await Future.wait([
+      favorites.init(),
+      history.init(),
+      reply.init(),
+      profileCache.init(),
+    ]);
+  }
 
   // ---------- 内容屏蔽（广告过滤） ----------
   static const _adKeywords = [
@@ -81,6 +102,7 @@ class ForumRepository {
       floors: cleaned,
       replyFormhash: detail.replyFormhash,
       replyPath: detail.replyPath,
+      fid: detail.fid,
       attachment: detail.attachment,
     );
   }
@@ -105,7 +127,9 @@ class ForumRepository {
     final html = await client.get(
         'home.php?mod=space&uid=$u&do=profile&mycenter=1&mobile=2');
     _checkLoginRequired(html);
-    return parsers.parseProfile(html);
+    final profile = parsers.parseProfile(html);
+    if (profile.username.isNotEmpty) await profileCache.save(profile);
+    return profile;
   }
 
   /// 签到信息（首页 signin-mbar）
@@ -140,6 +164,32 @@ class ForumRepository {
       throw const ForumRequestException(
           ForumRequestKind.loginRequired, '登录状态已失效，请重新登录');
     }
+  }
+
+  // ---------- 签到 ----------
+  Future<SignInInfo> fetchSignInInfo() => signIn.fetchInfo();
+  Future<List<int>> fetchSignInCaptcha(SignInInfo info) =>
+      signIn.fetchCaptcha(info);
+  Future<SignInResult> submitSignIn(SignInInfo info, String seccode) =>
+      signIn.submit(info, seccode);
+  Future<SignInResult> makeupSignIn(SignInInfo info, String ymd) =>
+      signIn.makeup(info, ymd);
+
+  /// 打开帖子详情时调用：仅手机端真正打开的帖子写入浏览历史。
+  Future<void> recordHistory({
+    required String tid,
+    required String title,
+    required String url,
+    String forumName = '',
+  }) async {
+    if (tid.isEmpty) return;
+    await history.add(HistoryItem(
+      tid: tid,
+      title: title,
+      url: url,
+      forumName: forumName,
+      visitedAt: DateTime.now().millisecondsSinceEpoch,
+    ));
   }
 
   Future<void> logout() => client.clearSession();

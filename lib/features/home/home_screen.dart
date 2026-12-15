@@ -3,8 +3,13 @@ import 'package:flutter/material.dart';
 import '../../models/forum_models.dart';
 import '../../services/blocked_forums_service.dart';
 import '../../services/forum_repository.dart';
+import '../../services/quick_view_settings_service.dart';
 import '../../services/search_history_service.dart';
+import '../signin/sign_in_screen.dart';
 import '../thread/thread_screen.dart';
+
+// 速览设置页与本文件同目录，直接 import
+import 'quick_view_settings_screen.dart';
 
 /// 首页 tab：顶部四栏可滑动（最新主题/最新回复/论坛热帖/精华帖子）+ 下部分区版块
 class HomeScreen extends StatefulWidget {
@@ -20,7 +25,13 @@ class _HomeScreenState extends State<HomeScreen> {
   List<ForumGroup> _groups = [];
   bool _loading = true;
   String? _error;
+  bool _signedIn = false;
+  final Set<String> _collapsedGroups = {};
   final _blocked = BlockedForumsService.instance;
+  final _quick = QuickViewSettingsService.instance;
+
+  List<HomeFeed> get _visibleFeeds =>
+      _feeds.where((f) => _quick.isVisible(f.title)).toList();
 
   @override
   void initState() {
@@ -38,6 +49,7 @@ class _HomeScreenState extends State<HomeScreen> {
         widget.repo.fetchHomeFeeds(),
         widget.repo.fetchGroups(),
         _blocked.init(),
+        _quick.init(),
       ]);
       if (mounted) {
         setState(() {
@@ -45,6 +57,13 @@ class _HomeScreenState extends State<HomeScreen> {
           _groups = results[1] as List<ForumGroup>;
         });
       }
+      // 签到状态失败不影响首页主体
+      try {
+        final sign = await widget.repo.fetchSignInfo();
+        final status = sign['status'] ?? '';
+        final signed = status.contains('已签到') && !status.contains('未签到');
+        if (mounted) setState(() => _signedIn = signed);
+      } catch (_) {}
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
     } finally {
@@ -88,6 +107,28 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _feedSection() {
+    final feeds = _visibleFeeds;
+    if (feeds.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
+        child: Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(children: [
+              const Icon(Icons.view_column_outlined, color: Colors.grey),
+              const SizedBox(width: 12),
+              const Expanded(
+                  child: Text('速览栏目已全部关闭',
+                      style: TextStyle(color: Colors.grey))),
+              TextButton(
+                onPressed: _openQuickSettings,
+                child: const Text('去开启'),
+              ),
+            ]),
+          ),
+        ),
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -98,24 +139,30 @@ class _HomeScreenState extends State<HomeScreen> {
             children: [
               const Text('速览',
                   style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-              Text('共 ${_feeds.length} 栏',
-                  style: const TextStyle(color: Colors.grey, fontSize: 12)),
+              Row(children: [
+                IconButton(
+                  icon: const Icon(Icons.tune, size: 20),
+                  tooltip: '速览设置',
+                  onPressed: _openQuickSettings,
+                ),
+                _signinButton(),
+              ]),
             ],
           ),
         ),
         SizedBox(
-          height: 300,
+          height: (_quick.lines * 34 + 56).toDouble(),
           child: DefaultTabController(
-            length: _feeds.length,
+            length: feeds.length,
             child: Column(
               children: [
                 TabBar(
                   isScrollable: true,
-                  tabs: _feeds.map((f) => Tab(text: f.title)).toList(),
+                  tabs: feeds.map((f) => Tab(text: f.title)).toList(),
                 ),
                 Expanded(
                   child: TabBarView(
-                    children: _feeds.map((f) => _feedList(f)).toList(),
+                    children: feeds.map((f) => _feedList(f)).toList(),
                   ),
                 ),
               ],
@@ -123,6 +170,31 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  Future<void> _openQuickSettings() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const QuickViewSettingsScreen()),
+    );
+    await _quick.init();
+    if (mounted) setState(() {});
+  }
+
+  Widget _signinButton() {
+    return TextButton.icon(
+      onPressed: () async {
+        await Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => SignInScreen(repo: widget.repo)),
+        );
+        await _load();
+      },
+      icon: Icon(_signedIn ? Icons.check_circle : Icons.calendar_today,
+          size: 18, color: _signedIn ? Colors.green : null),
+      label: Text(_signedIn ? '已领取' : '签到',
+          style: TextStyle(color: _signedIn ? Colors.green : null)),
     );
   }
 
@@ -169,35 +241,58 @@ class _HomeScreenState extends State<HomeScreen> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             child: Card(
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(g.name,
-                        style: const TextStyle(
-                            fontSize: 15, fontWeight: FontWeight.w600)),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 4,
-                      children: g.categories
-                          .map((c) => ActionChip(
-                                label: Text(c.name),
-                                onPressed: () => Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (_) => ThreadListScreen(
-                                        repo: widget.repo,
-                                        fid: c.fid,
-                                        title: c.name),
-                                  ),
-                                ),
-                              ))
-                          .toList(),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  InkWell(
+                    onTap: () => setState(() {
+                      if (_collapsedGroups.contains(g.name)) {
+                        _collapsedGroups.remove(g.name);
+                      } else {
+                        _collapsedGroups.add(g.name);
+                      }
+                    }),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+                      child: Row(children: [
+                        Expanded(
+                          child: Text(g.name,
+                              style: const TextStyle(
+                                  fontSize: 15, fontWeight: FontWeight.w600)),
+                        ),
+                        Icon(
+                          _collapsedGroups.contains(g.name)
+                              ? Icons.expand_more
+                              : Icons.expand_less,
+                          size: 20,
+                          color: Colors.grey,
+                        ),
+                      ]),
                     ),
-                  ],
-                ),
+                  ),
+                  if (!_collapsedGroups.contains(g.name))
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: g.categories
+                            .map((c) => ActionChip(
+                                  label: Text(c.name),
+                                  onPressed: () => Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => ThreadListScreen(
+                                          repo: widget.repo,
+                                          fid: c.fid,
+                                          title: c.name),
+                                    ),
+                                  ),
+                                ))
+                            .toList(),
+                      ),
+                    ),
+                ],
               ),
             ),
           ),
@@ -296,15 +391,9 @@ class _SearchTabState extends State<SearchTab> {
             Expanded(
               child: TextField(
                 controller: _controller,
-                decoration: InputDecoration(
+                decoration: const InputDecoration(
                   hintText: '搜索书名 / 关键词',
                   border: InputBorder.none,
-                  suffix: _searched
-                      ? TextButton(
-                          onPressed: () => _search(),
-                          child: const Text('修改'),
-                        )
-                      : null,
                 ),
                 onSubmitted: (_) => _search(),
               ),

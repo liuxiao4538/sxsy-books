@@ -19,6 +19,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final _blocked = BlockedForumsService.instance;
   List<ForumCategory> _categories = [];
   bool _loading = true;
+  final Set<String> _collapsed = {};
+
+  Map<String, List<ForumCategory>> get _grouped {
+    final result = <String, List<ForumCategory>>{};
+    for (final c in _categories) {
+      final key = c.groupName.isNotEmpty ? c.groupName : '其他';
+      result.putIfAbsent(key, () => <ForumCategory>[]).add(c);
+    }
+    return result;
+  }
 
   @override
   void initState() {
@@ -88,18 +98,43 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     child: Center(child: Text('未能加载板块列表')),
                   )
                 else
-                  ..._categories.map((c) => SwitchListTile(
-                        title: Text(c.name),
-                        subtitle: c.groupName.isNotEmpty
-                            ? Text(c.groupName,
-                                style: const TextStyle(fontSize: 11))
-                            : null,
-                        value: !_blocked.isBlocked(c.fid),
-                        onChanged: (value) async {
-                          await _blocked.setBlocked(c.fid, !value);
-                          if (mounted) setState(() {});
-                        },
-                      )),
+                  ..._grouped.entries.expand((entry) => [
+                        InkWell(
+                          onTap: () => setState(() {
+                            if (_collapsed.contains(entry.key)) {
+                              _collapsed.remove(entry.key);
+                            } else {
+                              _collapsed.add(entry.key);
+                            }
+                          }),
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+                            child: Row(children: [
+                              Expanded(
+                                child: Text(entry.key,
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.bold)),
+                              ),
+                              Icon(
+                                _collapsed.contains(entry.key)
+                                    ? Icons.expand_more
+                                    : Icons.expand_less,
+                                size: 20,
+                                color: Colors.grey,
+                              ),
+                            ]),
+                          ),
+                        ),
+                        if (!_collapsed.contains(entry.key))
+                          ...entry.value.map((c) => SwitchListTile(
+                                title: Text(c.name),
+                                value: !_blocked.isBlocked(c.fid),
+                                onChanged: (value) async {
+                                  await _blocked.setBlocked(c.fid, !value);
+                                  if (mounted) setState(() {});
+                                },
+                              )),
+                      ]),
               ],
             ),
           ),

@@ -5,6 +5,10 @@ import '../../models/forum_models.dart';
 import '../../services/blocked_forums_service.dart';
 import '../../services/forum_repository.dart';
 import '../../services/theme_service.dart';
+import '../profile/favorite_tab.dart';
+import '../signin/sign_in_screen.dart';
+import '../profile/history_screen.dart';
+import '../profile/reply_screen.dart';
 import 'home_screen.dart';
 import 'settings_screen.dart';
 
@@ -39,18 +43,19 @@ class _MainShellState extends State<MainShell> {
   Widget build(BuildContext context) {
     final pages = <Widget>[
       HomeScreen(repo: widget.repo),
-      _PlaceholderTab(
-        icon: Icons.star_outline,
-        title: '我的收藏',
-        desc: '登录后可在网页端管理收藏，\n后续版本将支持在 APP 内查看。',
-      ),
+      FavoriteTab(repo: widget.repo),
       SearchTab(repo: widget.repo),
       _PlaceholderTab(
         icon: Icons.mail_outline,
         title: '消息',
         desc: '站内私信功能开发中。',
       ),
-      _ProfileTab(repo: widget.repo, guest: widget.guest, onExit: widget.onExit),
+      _ProfileTab(
+        repo: widget.repo,
+        guest: widget.guest,
+        onExit: widget.onExit,
+        onOpenFavorites: () => setState(() => _tab = 1),
+      ),
     ];
 
     return Scaffold(
@@ -113,11 +118,16 @@ class _PlaceholderTab extends StatelessWidget {
 
 /// 我的 tab：真实用户名/用户组/积分 + 签到 + 功能入口
 class _ProfileTab extends StatefulWidget {
-  const _ProfileTab(
-      {required this.repo, required this.guest, required this.onExit});
+  const _ProfileTab({
+    required this.repo,
+    required this.guest,
+    required this.onExit,
+    required this.onOpenFavorites,
+  });
   final ForumRepository repo;
   final bool guest;
   final VoidCallback onExit;
+  final VoidCallback onOpenFavorites;
 
   @override
   State<_ProfileTab> createState() => _ProfileTabState();
@@ -126,24 +136,32 @@ class _ProfileTab extends StatefulWidget {
 class _ProfileTabState extends State<_ProfileTab> {
   UserProfile? _profile;
   bool _loading = false;
+  String? _error;
 
   @override
   void initState() {
     super.initState();
+    // 先用缓存渲染真实用户名/积分，避免一进来就是"加载中…"
+    _profile = widget.repo.profileCache.cached;
     if (!widget.guest) _load();
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       final p = await widget.repo.fetchProfile();
       // 签到信息从首页取
       final sign = await widget.repo.fetchSignInfo();
       if (mounted) {
         setState(() => _profile = UserProfile(
-              username: p.username,
-              uid: p.uid,
-              group: p.group,
+              username: p.username.isNotEmpty
+                  ? p.username
+                  : (_profile?.username ?? ''),
+              uid: p.uid.isNotEmpty ? p.uid : (_profile?.uid ?? ''),
+              group: p.group.isNotEmpty ? p.group : (_profile?.group ?? ''),
               credits: p.credits,
               money: p.money,
               contribution: p.contribution,
@@ -155,20 +173,22 @@ class _ProfileTabState extends State<_ProfileTab> {
               signinPath: sign['path'] ?? '',
             ));
       }
-    } catch (_) {
-      // 静默失败：下方显示占位
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = '账号信息加载失败：${e is String ? e : e.toString()}');
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
   }
 
   Future<void> _doSignIn() async {
-    final path = _profile?.signinPath;
-    if (path == null || path.isEmpty) return;
-    final uri = Uri.tryParse(widget.repo.urls.absoluteUrl(path));
-    if (uri != null) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    }
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => SignInScreen(repo: widget.repo)),
+    );
+    // 签到页返回后刷新"我的"页的签到状态
+    await _load();
   }
 
   @override
@@ -198,7 +218,9 @@ class _ProfileTabState extends State<_ProfileTab> {
                       Text(
                         widget.guest
                             ? '游客'
-                            : (p?.username.isNotEmpty == true ? p!.username : '加载中…'),
+                            : (p?.username.isNotEmpty == true
+                                ? p!.username
+                                : (_error != null ? '点击重试加载账号' : '正在获取账号…')),
                         style: const TextStyle(
                             fontSize: 18, fontWeight: FontWeight.bold)),
                       const SizedBox(height: 4),
@@ -207,20 +229,23 @@ class _ProfileTabState extends State<_ProfileTab> {
                             ? '免登录浏览模式'
                             : (p?.group.isNotEmpty == true
                                 ? '用户组：${p!.group} · UID ${p.uid.replaceFirst(RegExp(r'^UID'), '')}'
-                                : widget.repo.site.host),
+                                : (_error ?? widget.repo.site.host)),
                         style: const TextStyle(color: Colors.grey, fontSize: 13)),
                     ],
                   ),
                 ),
-                if (!widget.guest)
-                  IconButton(
-                    icon: const Icon(Icons.swap_horiz),
-                    tooltip: '切换账号',
-                    onPressed: widget.onExit,
-                  ),
               ]),
             ),
           ),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: TextButton.icon(
+                onPressed: _load,
+                icon: const Icon(Icons.refresh, size: 16),
+                label: Text(_error!, textAlign: TextAlign.left),
+              ),
+            ),
           if (!widget.guest && p != null) ...[
             const SizedBox(height: 12),
             _creditCard(p),
@@ -230,19 +255,34 @@ class _ProfileTabState extends State<_ProfileTab> {
           const SizedBox(height: 12),
           Card(
             child: Column(children: [
-              _tile(Icons.bookmark_outline, '我的主题', context),
+              _tile(Icons.bookmark_outline, '我的主题',
+                  onTap: () => _notReady('我的主题')),
               _divider,
-              _tile(Icons.forum_outlined, '我的回复', context),
+              _tile(Icons.forum_outlined, '我的回复',
+                  onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => ReplyScreen(repo: widget.repo),
+                        ),
+                      )),
               _divider,
-              _tile(Icons.star_outline, '我的收藏', context),
+              _tile(Icons.star_outline, '我的收藏',
+                  onTap: widget.onOpenFavorites),
               _divider,
-              _tile(Icons.people_outline, '好友', context),
+              _tile(Icons.people_outline, '好友',
+                  onTap: () => _notReady('好友')),
             ]),
           ),
           const SizedBox(height: 12),
           Card(
             child: Column(children: [
-              _tile(Icons.history, '浏览历史', context),
+              _tile(Icons.history, '浏览历史',
+                  onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => HistoryScreen(repo: widget.repo),
+                        ),
+                      )),
               _divider,
               ListTile(
                 leading: const Icon(Icons.settings_outlined),
@@ -323,15 +363,17 @@ class _ProfileTabState extends State<_ProfileTab> {
 
   static const _divider = Divider(height: 1, indent: 56);
 
-  Widget _tile(IconData icon, String label, BuildContext context) {
+  Widget _tile(IconData icon, String label, {required VoidCallback onTap}) {
     return ListTile(
       leading: Icon(icon),
       title: Text(label),
       trailing: const Icon(Icons.chevron_right, size: 18),
-      onTap: () {
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('$label：开发中')));
-      },
+      onTap: onTap,
     );
+  }
+
+  void _notReady(String label) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text('$label：开发中')));
   }
 }

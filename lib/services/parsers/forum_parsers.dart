@@ -9,6 +9,8 @@
 //             附件 ul.post_attlist，作者 .authi .z a
 //   用户资料：用户名 .userinfo .name，积分 .user_box li span，用户组 .myinfo_list（"用户组"行）
 // 保留标准 Discuz 模板兜底，便于换站或改版时仍能工作。
+import 'dart:convert';
+
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 
@@ -247,9 +249,15 @@ class ForumParsers {
       replyPath = urls.relativePath(replyForm.attributes['action'] ?? '');
     }
 
+    // fid：从回复链接 forum.php?mod=post&action=reply&fid=N 提取，供 APP 内回复使用
+    String fid = '';
+    final fidMatch = RegExp(r'action=reply&(?:amp;)?fid=(\d+)').firstMatch(html);
+    if (fidMatch != null) fid = fidMatch.group(1) ?? '';
+
     return ThreadDetail(
       title: title, floors: floors,
       replyFormhash: replyFormhash, replyPath: replyPath,
+      fid: fid,
       attachment: attachment,
     );
   }
@@ -303,5 +311,92 @@ class ForumParsers {
       'meta': _clean(signBar.querySelector('.signin-mbar-meta')?.text ?? ''),
       'path': signBar.querySelector('a')?.attributes['href'] ?? '',
     };
+  }
+
+  /// 签到插件页完整解析（2026-12-15 实测 sx_signin 插件）：
+  /// - window.SIGNIN = {...} 提供 formhash / ajax / captchaUrl / signed / today
+  /// - #signin-status-text / #signin-streak / #signin-total / #signin-today-count
+  /// - table.signin-calendar span.signin-day[data-status][data-can-makeup][data-ymd]
+  /// - .signin-tab-panel[data-panel=streak|total] 排行榜
+  SignInInfo parseSignInPage(String html, ForumUrlResolver urls) {
+    final doc = html_parser.parse(html);
+
+    Map<String, dynamic> cfg = const <String, dynamic>{};
+    final cfgMatch = RegExp(
+            r'window\.SIGNIN\s*=\s*(\{.*?\});\s*</script>',
+            dotAll: true)
+        .firstMatch(html);
+    if (cfgMatch != null) {
+      try {
+        cfg = jsonDecode(cfgMatch.group(1)!) as Map<String, dynamic>;
+      } catch (_) {}
+    }
+
+    String absoluteOrRelative(String key) {
+      final raw = (cfg[key] ?? '').toString();
+      if (raw.isEmpty) return '';
+      if (raw.startsWith('http')) return raw;
+      return urls.relativePath(raw);
+    }
+
+    final statusText = _clean(doc.querySelector('#signin-status-text')?.text ??
+        (cfg['statusUnsigned'] ?? '').toString());
+    final cfgSigned = cfg['signed'] == 1 || cfg['signed'] == true;
+    final signed = cfgSigned ||
+        (statusText.contains('已签到') && !statusText.contains('未签到'));
+
+    final days = <SignInDay>[];
+    for (final el
+        in doc.querySelectorAll('table.signin-calendar span.signin-day')) {
+      final ymd = el.attributes['data-ymd'] ?? '';
+      final status = el.attributes['data-status'] ?? '';
+      final day = int.tryParse(_clean(el.text)) ?? 0;
+      if (day <= 0) continue;
+      days.add(SignInDay(
+        day: day,
+        ymd: ymd,
+        status: status,
+        canMakeup: el.attributes['data-can-makeup'] == '1',
+      ));
+    }
+
+    List<SignInRank> ranksOf(String panel) {
+      final out = <SignInRank>[];
+      final node = doc.querySelector('.signin-tab-panel[data-panel="$panel"]');
+      if (node == null) return out;
+      for (final tr in node.querySelectorAll('table.signin-rank-table tbody tr')) {
+        final tds = tr.querySelectorAll('td');
+        if (tds.length < 3) continue;
+        out.add(SignInRank(
+          name: _clean(tds[1].text),
+          value: _clean(tds[2].text),
+        ));
+      }
+      return out;
+    }
+
+    return SignInInfo(
+      signed: signed,
+      streak: _num(doc.querySelector('#signin-streak')?.text),
+      total: _num(doc.querySelector('#signin-total')?.text),
+      today: int.tryParse((cfg['today'] ?? '').toString()) ?? 0,
+      creditTitle: (cfg['creditTitle'] ?? '金钱').toString(),
+      formhash: (cfg['formhash'] ?? '').toString(),
+      ajaxPath: absoluteOrRelative('ajax'),
+      captchaPath: absoluteOrRelative('captchaUrl').isEmpty
+          ? 'plugin.php?id=sx_signin:captcha'
+          : absoluteOrRelative('captchaUrl'),
+      captchaRequired: cfg['captcha'] == 1 || cfg['captcha'] == true,
+      statusText: statusText,
+      creditMsg: _clean(doc.querySelector('#signin-credit-msg')?.text ?? ''),
+      todayCount: _clean(doc.querySelector('#signin-today-count')?.text ?? ''),
+      makeup: cfg['makeup'] == 1 || cfg['makeup'] == true,
+      makeupCost: int.tryParse((cfg['makeupCost'] ?? '10').toString()) ?? 10,
+      makeupUsed: int.tryParse((cfg['makeupUsed'] ?? '0').toString()) ?? 0,
+      makeupLimit: int.tryParse((cfg['makeupLimit'] ?? '3').toString()) ?? 3,
+      days: days,
+      streakRanks: ranksOf('streak'),
+      totalRanks: ranksOf('total'),
+    );
   }
 }

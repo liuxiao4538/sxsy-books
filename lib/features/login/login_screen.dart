@@ -28,6 +28,8 @@ class _LoginScreenState extends State<LoginScreen> {
   final _answer = TextEditingController();
   LoginChallenge? _challenge;
   SecurityQuestion? _selectedQuestion;
+  // 安全提问第一项固定为"未设置"，对应 Discuz questionid=0，此时不显示答案输入框。
+  List<SecurityQuestion> _questionOptions = const [];
   Uint8List? _captchaImage;
   String? _error;
   bool _loading = true;
@@ -48,9 +50,13 @@ class _LoginScreenState extends State<LoginScreen> {
     });
     try {
       final c = await widget.repo.login.fetchChallenge();
+      const unset = SecurityQuestion(id: '0', title: '未设置安全问题答案可直接登录');
+      final options = <SecurityQuestion>[unset, ...c.questions];
       setState(() {
         _challenge = c;
-        _selectedQuestion = c.questions.isEmpty ? null : c.questions.first;
+        _questionOptions = options;
+        _selectedQuestion = unset;
+        _answer.clear();
         _captchaImage =
             c.captchaBytes == null ? null : Uint8List.fromList(c.captchaBytes!);
       });
@@ -95,8 +101,8 @@ class _LoginScreenState extends State<LoginScreen> {
         username: _user.text,
         password: _pass.text,
         captcha: _captcha.text,
-        questionId: _selectedQuestion?.id,
-        answer: _answer.text,
+        questionId: _selectedQuestion?.id ?? '0',
+        answer: _selectedQuestion?.id == '0' ? '' : _answer.text,
       );
       if (result.success && mounted) {
         widget.onLoggedIn();
@@ -262,17 +268,18 @@ class _LoginScreenState extends State<LoginScreen> {
             child: Text('提示：不区分大小写，看不清可点击图片刷新。',
                 style: TextStyle(fontSize: 12, color: Colors.grey)),
           ),
-        if (c.questions.isNotEmpty) ...[
-          const SizedBox(height: 14),
-          DropdownButtonFormField<SecurityQuestion>(
-            initialValue: _selectedQuestion,
-            decoration: const InputDecoration(
-                labelText: '安全提问', border: OutlineInputBorder()),
-            items: c.questions
-                .map((q) => DropdownMenuItem(value: q, child: Text(q.title)))
-                .toList(),
-            onChanged: (v) => setState(() => _selectedQuestion = v),
-          ),
+        const SizedBox(height: 14),
+        DropdownButtonFormField<SecurityQuestion>(
+          initialValue: _selectedQuestion,
+          decoration: const InputDecoration(
+              labelText: '安全提问', border: OutlineInputBorder()),
+          items: _questionOptions
+              .map((q) => DropdownMenuItem(value: q, child: Text(q.title)))
+              .toList(),
+          onChanged: (v) => setState(() => _selectedQuestion = v),
+        ),
+        // 只有真正设置了安全提问时才显示答案输入框
+        if (_selectedQuestion != null && _selectedQuestion!.id != '0') ...[
           const SizedBox(height: 14),
           TextField(
             controller: _answer,
@@ -292,10 +299,6 @@ class _LoginScreenState extends State<LoginScreen> {
                   child: CircularProgressIndicator(strokeWidth: 2))
               : const Text('登 录', style: TextStyle(fontSize: 16)),
         ),
-        const SizedBox(height: 12),
-        TextButton(
-            onPressed: _captchaRefreshing ? null : _refreshCaptcha,
-            child: const Text('换一张验证码')),
         const SizedBox(height: 16),
         const Divider(),
         const SizedBox(height: 8),

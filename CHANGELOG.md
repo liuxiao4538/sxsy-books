@@ -5,6 +5,42 @@
 
 ---
 
+## [v1.7.0] — 2026-12-15（签到 / 收藏 / 历史 / 回复 + 速览设置 + 展开收起）
+
+> 主题：用户一次反馈 7 项新增 + 5 项 Bug（共 12 项）。再次用登录态 Cookie + 移动 UA 抓全站真实页面，逐项按真实 DOM 与插件 JS 逆向后实现。
+
+### 新增 (Added)
+- **完整签到页**：按站点 `sx_signin` 插件真实逆向——验证码图 `plugin.php?id=sx_signin:captcha`；提交 `POST plugin.php?id=sx_signin:ajax`（`op=signin&formhash=X&seccode=Y`）；真实展示今日是否签到、连续签到、累计签到、今日签到人数、签到日历（已签/补签/漏签/未到四态）、连续榜与累计榜，支持漏签日补签（消耗金钱，按站点 confirm 文案）。"我的-签到卡"改为打开此原生页。
+- **浏览历史**：仅记录手机端真正打开成功的帖子详情，最新在前、同帖去重、最多 200 条，支持单条删除与跳转原帖。
+- **我的收藏**：帖子详情页新增收藏按钮（顶栏星标 + 正文下方"收藏"），与底部"收藏"tab **共用同一份本地数据**；"我的-我的收藏"直接切到收藏 tab；支持取消收藏与跳转原帖。
+- **我的回复**：帖子详情新增"回复"按钮，弹窗输入后按站点真实回复表单（`form#postform`：`formhash`/`posttime`/`message`）提交，并在本地留档；"我的-我的回复"展示回复内容，"已同步到站点/本地记录"区分状态，无记录时显示占位。
+- **速览设置**：首页"速览"右侧新增设置键，可配置显示行数（6/8/10/12）与四个栏目（最新主题/最新回复/论坛热帖/精华帖子）的显示开关，支持"恢复默认"。
+- **速览签到键**：首页"速览"右侧新增签到键，未签到显示"签到"，已签到显示绿色"已领取"，点开即签到页。
+- **板块展开/收起**：首页热门版块与"设置-板块显示"均按分区分组，点击分区标题可折叠/展开其下版块（参考用户提供的"我的版块"截图交互）。
+
+### 修改 (Changed)
+- `forum_models.dart`：新增 `SignInInfo`/`SignInDay`/`SignInRank`/`SignInResult`/`FavoriteItem`/`HistoryItem`/`ReplyItem`，`ThreadDetail` 增加 `fid`。
+- 新增服务：`sign_in_service.dart`（签到/验证码/补签）、`favorite_service.dart`、`history_service.dart`、`reply_service.dart`、`profile_cache_service.dart`、`quick_view_settings_service.dart`、`local_list_store.dart`（SharedPreferences 列表基类）。
+- `forum_parsers.dart`：新增 `parseSignInPage`（解析 `window.SIGNIN` JSON、日历四态、排行榜），帖子解析提取 fid。
+- `forum_repository.dart`：统一门面新增签到/收藏/历史/回复/资料缓存方法；`fetchProfile` 成功后写缓存；`init()` 并行初始化各本地服务。
+- `main_shell.dart` / `home_screen.dart` / `thread_screen.dart` / `settings_screen.dart`：按上述功能重写。
+
+### 删除 (Removed)
+- 登录页"换一张验证码"按钮（验证码图旁已有"看不清可点击图片刷新"提示）。
+- 搜索框搜索后出现的"修改"按钮（只保留搜索图标）。
+- "我的"页账号卡片右侧的切换/退出按钮（底部已有"退出登录"）。
+
+### 修复 (Fixed)
+- **Bug1 "我的"页账号显示"加载中"**：新增资料缓存，进入页面先渲染真实用户名/积分/用户组；加载失败改为明确的"点击重试加载账号"而非永久"加载中"。
+- **Bug2 / Bug3 / Bug4 / Bug5**：见"删除"三项 + 安全提问默认选项——安全提问现在默认选中"未设置安全问题答案可直接登录"（`questionid=0`），只有选择了真实问题才出现答案输入框。
+
+### 验证
+- 用登录态 Cookie + **移动 UA**（桌面 UA 会被重定向到登录页，已确认）抓取：签到插件页/插件 JS/验证码 PNG/收藏页/我的回复页/资料页/帖子页/回复表单页，全部 200。
+- 用项目解析器直接跑真实 HTML：`parseSignInPage` → signed=false、streak=1、total=6、today=20261215、日历 31 天、连续榜 10 条、formhash/ajax/captchaUrl 齐全；`parseProfile` → Hyuou/流民/29 积分/57 金钱。
+- 全量静态分析无 error（仅余历史遗留 info/warning）。
+
+---
+
 ## [v1.6.0] — 2026-12-15（真实 DOM 深度校准 + 四栏/分区/我的页增强）
 
 > 主题：用户反馈"打开帖子仍不显示原文"等 4 类问题 + 4 项功能增改。再次用登录态 Cookie 抓取全站真实页面，逐项核查真实 DOM 后实现。

@@ -5,6 +5,7 @@ import 'package:html/parser.dart' as html_parser;
 import 'package:html/dom.dart' as dom;
 
 import '../../models/forum_models.dart';
+import '../../services/favorite_service.dart';
 import '../../services/forum_repository.dart';
 
 /// 版块主题列表
@@ -136,10 +137,18 @@ class _ThreadDetailScreenState extends State<ThreadDetailScreen> {
   ThreadDetail? _detail;
   bool _loading = true;
   String? _error;
+  bool _isFavorite = false;
+  final _favorites = FavoriteService.instance;
+
+  /// 当前帖子 tid（从 url 解析）
+  String get _tid => widget.repo.urls.tidFromHref(widget.url) ?? '';
 
   @override
   void initState() {
     super.initState();
+    _favorites.init().then((_) {
+      if (mounted) setState(() => _isFavorite = _favorites.contains(_tid));
+    });
     _load();
   }
 
@@ -150,11 +159,81 @@ class _ThreadDetailScreenState extends State<ThreadDetailScreen> {
     });
     try {
       final d = await widget.repo.fetchThread(widget.url);
-      setState(() => _detail = d);
+      // 只有真正打开详情成功才记入浏览历史
+      await widget.repo.recordHistory(
+        tid: _tid,
+        title: d.title.isNotEmpty ? d.title : widget.title,
+        url: widget.url,
+      );
+      if (mounted) setState(() => _detail = d);
     } catch (e) {
       setState(() => _error = '$e');
     } finally {
       setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _toggleFavorite() async {
+    final tid = _tid;
+    if (tid.isEmpty) return;
+    final added = await _favorites.toggle(FavoriteItem(
+      tid: tid,
+      title: _detail?.title.isNotEmpty == true ? _detail!.title : widget.title,
+      url: widget.url,
+      addedAt: DateTime.now().millisecondsSinceEpoch,
+    ));
+    if (mounted) {
+      setState(() => _isFavorite = added);
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(added ? '已加入收藏' : '已取消收藏')));
+    }
+  }
+
+  Future<void> _showReplyDialog() async {
+    final detail = _detail;
+    if (detail == null) return;
+    final controller = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('回复帖子'),
+        content: TextField(
+          controller: controller,
+          maxLines: 5,
+          autofocus: true,
+          decoration: const InputDecoration(
+            hintText: '输入回复内容',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消')),
+          ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('发送')),
+        ],
+      ),
+    );
+    if (ok != true || controller.text.trim().isEmpty) return;
+    final message = controller.text.trim();
+
+    final (synced, msg) = await widget.repo.reply.submitToSite(
+      fid: detail.fid,
+      tid: _tid,
+      message: message,
+      threadUrl: widget.url,
+    );
+    await widget.repo.reply.add(ReplyItem(
+      tid: _tid,
+      threadTitle: detail.title.isNotEmpty ? detail.title : widget.title,
+      content: message,
+      repliedAt: DateTime.now().millisecondsSinceEpoch,
+      synced: synced,
+    ));
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
     }
   }
 
@@ -194,11 +273,36 @@ class _ThreadDetailScreenState extends State<ThreadDetailScreen> {
     for (final f in detail.floors) {
       children.add(_FloorCard(floor: f));
     }
+    children.add(_actionBar());
     return ListView.separated(
       padding: const EdgeInsets.all(12),
       itemCount: children.length,
       separatorBuilder: (_, __) => const SizedBox(height: 12),
       itemBuilder: (_, i) => children[i],
+    );
+  }
+
+  Widget _actionBar() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          children: [
+            TextButton.icon(
+              onPressed: _toggleFavorite,
+              icon: Icon(_isFavorite ? Icons.star : Icons.star_border,
+                  color: _isFavorite ? Colors.amber : null),
+              label: Text(_isFavorite ? '已收藏' : '收藏'),
+            ),
+            TextButton.icon(
+              onPressed: _showReplyDialog,
+              icon: const Icon(Icons.reply),
+              label: const Text('回复'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -209,6 +313,14 @@ class _ThreadDetailScreenState extends State<ThreadDetailScreen> {
         title: Text(widget.title,
             maxLines: 1, overflow: TextOverflow.ellipsis),
         centerTitle: true,
+        actions: [
+          IconButton(
+            icon: Icon(_isFavorite ? Icons.star : Icons.star_border,
+                color: _isFavorite ? Colors.amber : null),
+            tooltip: _isFavorite ? '取消收藏' : '收藏',
+            onPressed: _tid.isEmpty ? null : _toggleFavorite,
+          ),
+        ],
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
