@@ -22,10 +22,12 @@ class _LoginScreenState extends State<LoginScreen> {
   final _answer = TextEditingController();
   LoginChallenge? _challenge;
   SecurityQuestion? _selectedQuestion;
+  Uint8List? _captchaImage;
   String? _error;
   bool _loading = true;
   bool _submitting = false;
   bool _obscure = true;
+  bool _captchaRefreshing = false;
 
   @override
   void initState() {
@@ -43,11 +45,33 @@ class _LoginScreenState extends State<LoginScreen> {
       setState(() {
         _challenge = c;
         _selectedQuestion = c.questions.isEmpty ? null : c.questions.first;
+        _captchaImage =
+            c.captchaBytes == null ? null : Uint8List.fromList(c.captchaBytes!);
       });
     } catch (e) {
       setState(() => _error = '加载登录页失败：$e');
     } finally {
       setState(() => _loading = false);
+    }
+  }
+
+  /// 只刷新验证码图片，不清空用户名/密码/安全提问，也不重载整页。
+  Future<void> _refreshCaptcha() async {
+    final challenge = _challenge;
+    if (challenge == null || !challenge.captchaRequired) return;
+    setState(() => _captchaRefreshing = true);
+    try {
+      final bytes = await widget.repo.login.refreshCaptcha(challenge);
+      if (mounted) {
+        setState(() {
+          _captchaImage = bytes == null ? null : Uint8List.fromList(bytes);
+          _captcha.clear();
+        });
+      }
+    } catch (_) {
+      // 刷新失败保留旧图，用户可再次点击重试
+    } finally {
+      if (mounted) setState(() => _captchaRefreshing = false);
     }
   }
 
@@ -73,7 +97,7 @@ class _LoginScreenState extends State<LoginScreen> {
       } else {
         setState(() => _error = result.message);
         _captcha.clear();
-        await _load(); // 失败后刷新验证码
+        await _refreshCaptcha(); // 失败后只换验证码，保留用户输入
       }
     } catch (e) {
       setState(() => _error = '登录请求失败：$e');
@@ -179,7 +203,7 @@ class _LoginScreenState extends State<LoginScreen> {
         const SizedBox(height: 14),
         if (c.captchaRequired)
           Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Expanded(
                 child: TextField(
@@ -190,29 +214,41 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
               const SizedBox(width: 10),
               GestureDetector(
-                onTap: _load,
+                onTap: _captchaRefreshing ? null : _refreshCaptcha,
                 child: Container(
-                  width: 110,
+                  width: 118,
                   height: 56,
                   decoration: BoxDecoration(
-                      color: Colors.grey.withValues(alpha: 0.12),
+                      color: Theme.of(context).colorScheme.surfaceContainerHighest,
                       border: Border.all(color: Colors.grey),
                       borderRadius: BorderRadius.circular(6)),
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(6),
-                    child: c.captchaBytes == null
+                    child: _captchaRefreshing
                         ? const Center(
-                            child: Icon(Icons.refresh, size: 30, color: Colors.grey))
-                        : Image.memory(
-                            Uint8List.fromList(c.captchaBytes!),
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => const Center(
-                                child: Icon(Icons.refresh, size: 30)),
-                          ),
+                            child: SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2)))
+                        : _captchaImage == null
+                            ? const Center(
+                                child: Icon(Icons.refresh, size: 28, color: Colors.grey))
+                            : Image.memory(
+                                _captchaImage!,
+                                fit: BoxFit.contain,
+                                errorBuilder: (_, __, ___) => const Center(
+                                    child: Icon(Icons.refresh, size: 28)),
+                              ),
                   ),
                 ),
               ),
             ],
+          ),
+        if (c.captchaRequired)
+          const Padding(
+            padding: EdgeInsets.only(top: 6),
+            child: Text('提示：不区分大小写，看不清可点击图片刷新。',
+                style: TextStyle(fontSize: 12, color: Colors.grey)),
           ),
         if (c.questions.isNotEmpty) ...[
           const SizedBox(height: 14),
@@ -245,7 +281,9 @@ class _LoginScreenState extends State<LoginScreen> {
               : const Text('登 录', style: TextStyle(fontSize: 16)),
         ),
         const SizedBox(height: 12),
-        TextButton(onPressed: _load, child: const Text('换一张验证码')),
+        TextButton(
+            onPressed: _captchaRefreshing ? null : _refreshCaptcha,
+            child: const Text('换一张验证码')),
       ],
     );
   }

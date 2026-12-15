@@ -22,12 +22,17 @@ class LoginChallenge {
     required this.loginPath,
     this.captchaRequired = true,
     this.questions = const [],
+    this.captchaHash,
+    this.captchaModid,
   });
   final Map<String, String> fields; // formhash / loginhash / referer 等隐藏字段
   final List<int>? captchaBytes;
   final String loginPath; // 含 loginhash 的动态 action
   final bool captchaRequired;
   final List<SecurityQuestion> questions;
+  // Discuz 动态验证码：seccodehash(idhash) + seccodemodid，提交登录时需带上
+  final String? captchaHash;
+  final String? captchaModid;
 }
 
 class SecurityQuestion {

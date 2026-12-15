@@ -1,4 +1,6 @@
 // 登录 challenge 流程（复用 south-plus-pro 的 challenge→submit 模式）。
+import 'dart:math';
+
 import 'package:html/parser.dart' as html_parser;
 
 import '../models/forum_models.dart';
@@ -12,10 +14,11 @@ class LoginService {
   final ForumUrlResolver urls;
   final ForumFormParser _form = const ForumFormParser();
 
-  /// 拉取登录页，解析动态 loginhash / formhash / 验证码 / 安全提问。
+  static const _loginPath = 'member.php?mod=logging&action=login&mobile=2';
+
+  /// 拉取登录页（移动端），解析动态 loginhash / formhash / 验证码 / 安全提问。
   Future<LoginChallenge> fetchChallenge() async {
-    final html = await client.get(
-        'member.php?mod=logging&action=login');
+    final html = await client.get(_loginPath);
     final doc = html_parser.parse(html);
 
     final form = doc.querySelector('form#loginform') ??
@@ -29,18 +32,25 @@ class LoginService {
     final action = form.attributes['action'] ?? '';
     final fields = _form.defaults(form);
 
-    // 验证码：Discuz 用 JS updateseccode('idhash',...) 动态注入，
-    // 而非直接的 <img src=...>。需从脚本里提取 idhash。
+    // 验证码：Discuz 移动端用 JS updateseccode('idhash', tpl, 'modid') 动态注入，
+    // 而非直接的 <img src=...>。需从脚本里提取 idhash 与 modid。
     String? idhash;
-    final scripts = doc.querySelectorAll('script');
-    for (final s in scripts) {
-      final m = RegExp(r"updateseccode\('([^']+)'").firstMatch(s.text ?? '');
+    String? modid;
+    for (final s in doc.querySelectorAll('script')) {
+      final text = s.text ?? '';
+      final m = RegExp(r"updateseccode\('([^']+)'").firstMatch(text);
       if (m != null) {
         idhash = m.group(1);
+        final mm = RegExp(
+                r"updateseccode\('[^']+'\s*,\s*'[^']*'\s*,\s*'([^']+)'")
+            .firstMatch(text);
+        modid = mm?.group(1);
         break;
       }
     }
-    // 兼容直接 img 的模板
+    modid ??= 'member::logging'; // Discuz 登录模块的默认 modid
+
+    // 兼容直接 img 的模板（少数站点/PC 模板）
     final img = doc.querySelector('img[src*="seccode"]');
     final captchaSrc = img?.attributes['src'];
 
@@ -55,30 +65,61 @@ class LoginService {
       }
     }
 
-    // 验证码字节：优先用 idhash 构造 URL（必须带 Referer，否则 Access Denied）
+    // 验证码字节：两步法
+    //   ① GET misc.php?mod=seccode&action=update&mobile=2&idhash=X&<rand>&modid=Y → JS
+    //   ② 从 JS 里抠出 src="misc.php?mod=seccode&mobile=2&update=N&idhash=X" → PNG
     List<int>? captchaBytes;
-    String? captchaPath;
     if (idhash != null && idhash.isNotEmpty) {
-      captchaPath = 'misc.php?mod=seccode&update=1&idhash=$idhash';
+      captchaBytes = await _loadCaptcha(idhash, modid!);
     } else if (captchaSrc != null) {
-      captchaPath = urls.relativePath(captchaSrc);
-    }
-    if (captchaPath != null) {
-      final referer = client.uri('member.php?mod=logging&action=login').toString();
+      final referer = client.uri(_loginPath).toString();
       try {
-        captchaBytes = await client.getBytes(captchaPath, referer: referer);
+        captchaBytes = await client.getBytes(urls.relativePath(captchaSrc),
+            referer: referer);
       } catch (_) {
         captchaBytes = null;
       }
     }
 
+    final required = (idhash != null && idhash.isNotEmpty) || captchaSrc != null;
     return LoginChallenge(
       fields: fields,
       captchaBytes: captchaBytes,
       loginPath: urls.relativePath(action),
-      captchaRequired: captchaPath != null,
+      captchaRequired: required,
       questions: questions,
+      captchaHash: idhash,
+      captchaModid: required ? modid : null,
     );
+  }
+
+  /// 只刷新验证码图片（不动用户名/密码/安全提问）。
+  Future<List<int>?> refreshCaptcha(LoginChallenge challenge) async {
+    final idhash = challenge.captchaHash;
+    if (idhash == null || idhash.isEmpty) return null;
+    return _loadCaptcha(idhash, challenge.captchaModid ?? 'member::logging');
+  }
+
+  /// 两步加载验证码图片字节。
+  Future<List<int>?> _loadCaptcha(String idhash, String modid) async {
+    final referer = client.uri(_loginPath).toString();
+    try {
+      // ① action=update 返回一段 JS（必须用移动端 mobile=2 + modid）
+      final rand = Random().nextDouble().toString().substring(2);
+      final updatePath = 'misc.php?mod=seccode&action=update&mobile=2'
+          '&idhash=$idhash&$rand&modid=$modid';
+      final js = await client.get(updatePath, referer: referer);
+
+      // ② 抠出图片 src
+      final m = RegExp(
+              r'''src=["'](misc\.php\?mod=seccode[^"']+)["']''')
+          .firstMatch(js);
+      if (m == null) return null;
+      final imgPath = m.group(1)!.replaceAll('&amp;', '&');
+      return await client.getBytes(imgPath, referer: referer);
+    } catch (_) {
+      return null;
+    }
   }
 
   /// 提交登录。
@@ -104,6 +145,9 @@ class LoginService {
       'password': password,
       'loginsubmit': 'true',
       if (challenge.captchaRequired) 'seccodeverify': captcha.trim(),
+      // Discuz 提交验证码时必须同时带上 seccodehash（idhash）
+      if (challenge.captchaHash != null)
+        'seccodehash': challenge.captchaHash!,
       if (questionId != null && questionId.isNotEmpty) 'questionid': questionId,
       if (answer != null && answer.isNotEmpty) 'answer': answer.trim(),
       'cookietime': '2592000',
@@ -112,7 +156,7 @@ class LoginService {
     final response = await client.post(
       challenge.loginPath,
       fields,
-      referer: client.uri('member.php?mod=logging&action=login').toString(),
+      referer: client.uri(_loginPath).toString(),
     );
 
     final loggedIn = client.isLoggedIn;
