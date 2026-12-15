@@ -11,7 +11,6 @@ import '../signin/sign_in_screen.dart';
 import '../profile/history_screen.dart';
 import '../profile/my_threads_screen.dart';
 import '../profile/reply_screen.dart';
-import 'forum_display_card.dart';
 import 'home_screen.dart';
 import 'settings_screen.dart';
 
@@ -295,8 +294,6 @@ class _ProfileTabState extends State<_ProfileTab> {
               ),
             ]),
           ),
-          const SizedBox(height: 12),
-          ForumDisplayCard(repo: widget.repo),
           const SizedBox(height: 24),
           Center(
             child: ElevatedButton.icon(

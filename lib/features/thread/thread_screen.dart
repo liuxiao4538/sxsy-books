@@ -261,48 +261,30 @@ class _ThreadDetailScreenState extends State<ThreadDetailScreen> {
   Future<void> _showReplyDialog() async {
     final detail = _detail;
     if (detail == null) return;
-    final controller = TextEditingController();
-    final ok = await showDialog<bool>(
+
+    final result = await showDialog<_ReplyResult>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('回复帖子'),
-        content: TextField(
-          controller: controller,
-          maxLines: 5,
-          autofocus: true,
-          decoration: const InputDecoration(
-            hintText: '输入回复内容',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消')),
-          ElevatedButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('发送')),
-        ],
+      builder: (ctx) => _ReplyDialog(
+        repo: widget.repo,
+        fid: detail.fid,
+        tid: _tid,
+        threadUrl: widget.url,
       ),
     );
-    if (ok != true || controller.text.trim().isEmpty) return;
-    final message = controller.text.trim();
+    if (result == null || result.message.trim().isEmpty) return;
 
-    final (synced, msg) = await widget.repo.reply.submitToSite(
-      fid: detail.fid,
-      tid: _tid,
-      message: message,
-      threadUrl: widget.url,
-    );
-    await widget.repo.reply.add(ReplyItem(
-      tid: _tid,
-      threadTitle: detail.title.isNotEmpty ? detail.title : widget.title,
-      content: message,
-      repliedAt: DateTime.now().millisecondsSinceEpoch,
-      synced: synced,
-    ));
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    if (result.sent) {
+      await widget.repo.reply.add(ReplyItem(
+        tid: _tid,
+        threadTitle: detail.title.isNotEmpty ? detail.title : widget.title,
+        content: result.message.trim(),
+        repliedAt: DateTime.now().millisecondsSinceEpoch,
+        synced: true,
+      ));
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('回复已发布')));
+      }
     }
   }
 
@@ -841,5 +823,208 @@ class _SelectableTextWithLinks extends StatelessWidget {
       );
     }
     return SelectableText(text, style: const TextStyle(fontSize: 14, height: 1.5));
+  }
+}
+
+/// 回复对话框的返回结果：message 为输入内容；sent 表示是否成功发布到站点。
+class _ReplyResult {
+  const _ReplyResult({required this.message, required this.sent});
+  final String message;
+  final bool sent;
+}
+
+/// 回复对话框：加载表单+验证码，草稿回填，发送/取消妥善保存草稿。
+class _ReplyDialog extends StatefulWidget {
+  const _ReplyDialog({
+    required this.repo,
+    required this.fid,
+    required this.tid,
+    required this.threadUrl,
+  });
+  final ForumRepository repo;
+  final String fid;
+  final String tid;
+  final String threadUrl;
+
+  @override
+  State<_ReplyDialog> createState() => _ReplyDialogState();
+}
+
+class _ReplyDialogState extends State<_ReplyDialog> {
+  final _controller = TextEditingController();
+  final _captchaController = TextEditingController();
+  ReplyChallenge? _challenge;
+  Uint8List? _captchaImage;
+  bool _preparing = true;
+  bool _sending = false;
+  bool _refreshing = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    // 草稿回填：打开对话框时带出上次未发完的内容。
+    _controller.text = widget.repo.replyDrafts.get(widget.tid);
+    _prepare();
+  }
+
+  Future<void> _prepare() async {
+    setState(() {
+      _preparing = true;
+      _error = null;
+    });
+    try {
+      final ch = await widget.repo.reply.prepareReply(
+        fid: widget.fid,
+        tid: widget.tid,
+        threadUrl: widget.threadUrl,
+      );
+      if (!mounted) return;
+      setState(() {
+        _challenge = ch;
+        _captchaImage =
+            ch.captchaBytes == null ? null : Uint8List.fromList(ch.captchaBytes!);
+      });
+    } catch (e) {
+      if (mounted) setState(() => _error = '$e');
+    } finally {
+      if (mounted) setState(() => _preparing = false);
+    }
+  }
+
+  Future<void> _refreshCaptcha() async {
+    final ch = _challenge;
+    if (ch == null || _refreshing) return;
+    setState(() => _refreshing = true);
+    try {
+      final bytes = await widget.repo.reply.refreshCaptcha(ch, widget.fid, widget.tid);
+      if (!mounted) return;
+      setState(() {
+        if (bytes != null) _captchaImage = Uint8List.fromList(bytes);
+        _captchaController.clear();
+      });
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _refreshing = false);
+    }
+  }
+
+  Future<void> _send() async {
+    final ch = _challenge;
+    final message = _controller.text.trim();
+    if (message.isEmpty || ch == null || _sending) return;
+    setState(() => _sending = true);
+    final (sent, msg) = await widget.repo.reply.submitToSite(
+      challenge: ch,
+      message: message,
+      captcha: _captchaController.text,
+    );
+    if (!mounted) return;
+    if (sent) {
+      await widget.repo.replyDrafts.remove(widget.tid); // 发布成功清除草稿
+      Navigator.pop(context, _ReplyResult(message: message, sent: true));
+    } else {
+      setState(() {
+        _sending = false;
+        _error = msg; // 如"抱歉，验证码填写错误"
+      });
+      await widget.repo.replyDrafts.save(widget.tid, _controller.text); // 失败保留草稿
+      if (ch.captchaRequired) await _refreshCaptcha();
+    }
+  }
+
+  void _cancel() {
+    // 未发出：保存草稿后返回。
+    widget.repo.replyDrafts.save(widget.tid, _controller.text);
+    Navigator.pop(context, null);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _captchaController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ch = _challenge;
+    return AlertDialog(
+      title: const Text('回复帖子'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: _controller,
+              maxLines: 5,
+              autofocus: true,
+              decoration: const InputDecoration(
+                hintText: '输入回复内容',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            if (_preparing)
+              const Padding(
+                padding: EdgeInsets.only(top: 16),
+                child: Center(
+                    child: SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2))),
+              ),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Text(_error!,
+                    style: const TextStyle(color: Colors.red, fontSize: 12)),
+              ),
+            if (!_preparing && ch != null && ch.captchaRequired) ...[
+              const SizedBox(height: 14),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  const SizedBox(width: 64, child: Text('验证码', style: TextStyle(fontSize: 13))),
+                  Expanded(
+                    child: TextField(
+                      controller: _captchaController,
+                      decoration: const InputDecoration(
+                        hintText: '请输入验证码',
+                        isDense: true,
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  GestureDetector(
+                    onTap: _refreshing ? null : _refreshCaptcha,
+                    child: Container(
+                      width: 100,
+                      height: 36,
+                      decoration: BoxDecoration(
+                          border: Border.all(color: Colors.grey.shade400)),
+                      child: _refreshing || _captchaImage == null
+                          ? const Icon(Icons.refresh, color: Colors.grey)
+                          : Image.memory(_captchaImage!, fit: BoxFit.cover),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              const Text('看不清可点击图片刷新，不区分大小写',
+                  style: TextStyle(fontSize: 10, color: Colors.grey)),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: _cancel, child: const Text('取消')),
+        ElevatedButton(
+          onPressed: _preparing || _sending ? null : _send,
+          child: Text(_sending ? '发送中…' : '发送'),
+        ),
+      ],
+    );
   }
 }

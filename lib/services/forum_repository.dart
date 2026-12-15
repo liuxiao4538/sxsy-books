@@ -9,6 +9,7 @@ import 'parsers/forum_parsers.dart';
 import 'profile_cache_service.dart';
 import 'purchased_attachment_service.dart';
 import 'reply_service.dart';
+import 'reply_draft_service.dart';
 import 'settings_prefs_service.dart';
 import 'sign_in_service.dart';
 import 'site_settings_service.dart';
@@ -40,6 +41,7 @@ class ForumRepository {
   SettingsPrefsService get prefs => SettingsPrefsService.instance;
   SiteSettingsService get siteSettings => SiteSettingsService.instance;
   ThreadNoteService get notes => ThreadNoteService.instance;
+  ReplyDraftService get replyDrafts => ReplyDraftService.instance;
 
   Future<void> init() async {
     await client.restoreCookies();
@@ -52,6 +54,7 @@ class ForumRepository {
       prefs.init(),
       siteSettings.init(),
       notes.init(),
+      replyDrafts.init(),
     ]);
   }
 

@@ -41,6 +41,25 @@ class SecurityQuestion {
   final String title;
 }
 
+/// 回复挑战：从回复表单解析出的动态字段 + 可选验证码。
+/// Discuz 对短时间连续发帖/部分用户组强制要求回复验证码（同登录验证码机制）。
+class ReplyChallenge {
+  const ReplyChallenge({
+    required this.fields,
+    required this.actionPath,
+    this.captchaBytes,
+    this.captchaRequired = false,
+    this.captchaHash,
+    this.captchaModid,
+  });
+  final Map<String, String> fields; // formhash / posttime / 其他 hidden
+  final String actionPath; // 提交 action（相对路径）
+  final List<int>? captchaBytes; // 验证码 PNG 字节
+  final bool captchaRequired;
+  final String? captchaHash; // seccodehash = idhash
+  final String? captchaModid; // seccodemodid，如 forum::post
+}
+
 class LoginResult {
   const LoginResult({required this.success, required this.message});
   final bool success;
