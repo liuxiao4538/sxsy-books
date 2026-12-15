@@ -101,12 +101,15 @@ class ThreadFloor {
     required this.floor,
     required this.time,
     this.pid,
+    this.quoteText = '',
   });
   final String author;
   final String contentHtml;
   final int floor;
   final String time;
   final String? pid;
+  /// 楼层引用的上层内容（来自 div.quote blockquote），单独展示避免与正文重复。
+  final String quoteText;
 }
 
 class ThreadDetail {

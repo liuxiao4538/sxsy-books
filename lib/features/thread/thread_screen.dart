@@ -8,6 +8,7 @@ import 'package:html/parser.dart' as html_parser;
 import 'package:html/dom.dart' as dom;
 
 import '../../models/forum_models.dart';
+import '../../services/download_dir_service.dart';
 import '../../services/favorite_service.dart';
 import '../../services/forum_repository.dart';
 
@@ -356,9 +357,38 @@ class _FloorCard extends StatelessWidget {
                   style: const TextStyle(fontSize: 11, color: Colors.grey)),
             ]),
             const SizedBox(height: 10),
+            if (floor.quoteText.isNotEmpty) ...[
+              _quoteBlock(context, floor.quoteText),
+              const SizedBox(height: 10),
+            ],
             _buildContent(floor.contentHtml),
           ],
         ),
+      ),
+    );
+  }
+
+  /// 引用标注：仿图片三参考样式，只显示"↳ 引用 某人 发表于 时间"，
+  /// 不重复整段被引用正文（用户可往上翻看原楼），彻底消除"重复"观感。
+  Widget _quoteBlock(BuildContext context, String quote) {
+    final parts = quote.split(RegExp(r'\s*\n\s*'));
+    // 引用头形如"某人 发表于 时间"，取"发表于"之前作为引用者
+    final head = parts.isNotEmpty ? parts.first : '';
+    final who = head.contains('发表于')
+        ? head.substring(0, head.indexOf('发表于')).trim()
+        : head;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        '↳ 引用 ${who.isEmpty ? '上层' : who}',
+        style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
       ),
     );
   }
@@ -478,58 +508,82 @@ class _AttachmentCard extends StatefulWidget {
 class _AttachmentCardState extends State<_AttachmentCard> {
   bool _downloading = false;
 
-  /// 免费附件：APP 内直接下载到手机下载目录，不跳浏览器。
+  /// 把字节写入用户在设置里配置的下载目录，返回文件路径。
+  Future<String> _saveBytes(List<int> bytes, String name) async {
+    final dir = await DownloadDirService.instance.resolved();
+    final safe = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+    final file = File('${dir.path}/$safe');
+    await file.writeAsBytes(bytes, flush: true);
+    return file.path;
+  }
+
+  void _toast(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(msg), duration: const Duration(seconds: 5)));
+  }
+
+  /// 免费附件：APP 内直接下载到配置的下载目录，不跳浏览器。
   Future<void> _download() async {
     setState(() => _downloading = true);
     try {
       final (bytes, _, name) =
           await widget.repo.downloadAttachment(widget.attachment);
-      // 落到外部存储的 Download 目录（免权限，文件管理器可见）
-      Directory dir;
-      try {
-        final base = await getExternalStorageDirectory();
-        dir = Directory('${base?.path ?? (await getApplicationDocumentsDirectory()).path}/Download');
-      } catch (_) {
-        dir = Directory((await getApplicationDocumentsDirectory()).path);
-      }
-      if (!await dir.exists()) await dir.create(recursive: true);
-      // 清理文件名中的非法字符
-      final safe = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-      final file = File('${dir.path}/$safe');
-      await file.writeAsBytes(bytes, flush: true);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('已下载到：${file.path}'),
-          duration: const Duration(seconds: 5),
-        ));
-      }
+      final path = await _saveBytes(bytes, name);
+      _toast('已下载到：$path');
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('下载失败：$e')));
-      }
+      _toast('下载失败：$e');
     } finally {
       if (mounted) setState(() => _downloading = false);
     }
   }
 
-  /// 付费附件：会真实扣金钱，引导到浏览器购买，APP 不自动扣费。
+  /// 付费附件：APP 内读取购买信息 → 二次确认 → 提交购买 → 下载。会真实扣费。
   Future<void> _purchase() async {
-    final url = Uri.tryParse(widget.repo.urls.absoluteUrl(widget.repo.purchaseUrl(widget.attachment)));
-    if (url == null) return;
-    final ok = await showDialog<bool>(
+    setState(() => _downloading = true);
+    Map<String, String>? info;
+    try {
+      info = await widget.repo.fetchAttachPayInfo(widget.attachment);
+    } catch (e) {
+      setState(() => _downloading = false);
+      _toast('读取购买信息失败：$e');
+      return;
+    }
+    setState(() => _downloading = false);
+
+    final price = (info['price'] ?? widget.attachment.price).trim();
+    final balance = (info['balance'] ?? '').trim();
+    final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('购买附件'),
-        content: Text('该附件售价 ${widget.attachment.price}，购买会扣除账户金钱。'
-            '为避免误扣费，将在浏览器中打开购买页，由你确认后完成。'),
+        title: const Text('购买并下载附件'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('附件：${widget.attachment.name}', style: const TextStyle(fontSize: 13)),
+          const SizedBox(height: 8),
+          Text('售价：$price　购买后余额：$balance', style: const TextStyle(fontSize: 13)),
+          const SizedBox(height: 8),
+          const Text('确认后将扣除账户金钱，购买成功后自动下载到本机。',
+              style: TextStyle(fontSize: 12, color: Colors.red)),
+        ]),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('去购买')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('确认购买')),
         ],
       ),
     );
-    if (ok == true) launchUrl(url, mode: LaunchMode.externalApplication);
+    if (confirmed != true) return;
+
+    setState(() => _downloading = true);
+    try {
+      final (bytes, _, name) =
+          await widget.repo.purchaseAndDownload(widget.attachment, info);
+      final path = await _saveBytes(bytes, name);
+      _toast('购买成功，已下载到：$path');
+    } catch (e) {
+      _toast('购买/下载失败：$e');
+    } finally {
+      if (mounted) setState(() => _downloading = false);
+    }
   }
 
   @override
@@ -561,9 +615,12 @@ class _AttachmentCardState extends State<_AttachmentCard> {
             width: double.infinity,
             child: att.paid
                 ? ElevatedButton.icon(
-                    onPressed: _purchase,
-                    icon: const Icon(Icons.shopping_cart_outlined, size: 18),
-                    label: Text('购买并下载附件（${att.price}）'),
+                    onPressed: _downloading ? null : _purchase,
+                    icon: _downloading
+                        ? const SizedBox(width: 18, height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.shopping_cart_outlined, size: 18),
+                    label: Text(_downloading ? '购买下载中…' : '购买并下载附件（${att.price}）'),
                   )
                 : ElevatedButton.icon(
                     onPressed: _downloading ? null : _download,
@@ -575,10 +632,11 @@ class _AttachmentCardState extends State<_AttachmentCard> {
                   ),
           ),
           if (att.downloads.isNotEmpty && !att.paid)
-            const Padding(
-              padding: EdgeInsets.only(top: 6),
-              child: Text('下载到手机 Download 目录',
-                  style: TextStyle(fontSize: 10, color: Colors.grey)),
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text('下载到：${DownloadDirService.instance.dir}',
+                  style: const TextStyle(fontSize: 10, color: Colors.grey),
+                  maxLines: 1, overflow: TextOverflow.ellipsis),
             ),
         ]),
       ),

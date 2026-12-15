@@ -193,11 +193,71 @@ class ForumRepository {
     return (bytes, ctype, attachment.name);
   }
 
-  /// 付费附件的购买页地址（引导浏览器打开，避免在 APP 内误扣费）。
+  /// 付费附件的购买页地址（保留：供"在浏览器购买"备用入口）。
   String purchaseUrl(ThreadAttachment attachment) {
     if (attachment.path.contains('action=attachpay')) return attachment.path;
     return 'forum.php?mod=misc&action=attachpay&aid=${attachment.aid}'
         '&tid=${attachment.tid}&mobile=2';
+  }
+
+  /// 读取付费附件的购买确认信息（售价/余额/表单字段），供 UI 二次确认展示。
+  /// 返回 {action, formhash, referer, aid, price, balance}。
+  Future<Map<String, String>> fetchAttachPayInfo(
+      ThreadAttachment attachment) async {
+    final path = 'forum.php?mod=misc&action=attachpay&aid=${attachment.aid}'
+        '&tid=${attachment.tid}&mobile=2';
+    final html = await client.get(path,
+        referer: client.uri(urls.threadDetailPath(
+                'forum.php?mod=viewthread&tid=${attachment.tid}')).toString());
+    _checkLoginRequired(html);
+    final info = parsers.parseAttachPayForm(html);
+    if (info == null) {
+      throw const ForumRequestException(
+          ForumRequestKind.network, '无法读取购买页，请确认已登录');
+    }
+    return info;
+  }
+
+  /// 在 APP 内完成购买并下载。
+  /// 步骤：POST 购买表单（paysubmit=true, autodl=1）→ 校验成功 → GET attachment 拿二进制。
+  /// 返回 (字节, content-type, 文件名)。购买会真实扣费，调用方必须先二次确认。
+  Future<(List<int>, String, String)> purchaseAndDownload(
+    ThreadAttachment attachment,
+    Map<String, String> info,
+  ) async {
+    final action = info['action'] ??
+        'forum.php?mod=misc&action=attachpay&tid=${attachment.tid}';
+    final fields = <String, String>{
+      'formhash': info['formhash'] ?? '',
+      'referer': info['referer'] ?? '',
+      'aid': (info['aid'] ?? attachment.aid).isEmpty
+          ? attachment.aid
+          : info['aid']!,
+      'paysubmit': 'true',
+      'autodl': '1',
+      'submit': '购买附件',
+    };
+    // 购买提交（Discuz 成功返回 dialog 脚本，失败返回错误文本）
+    final result = await client.post(action, fields,
+        referer: info['referer']);
+    _checkLoginRequired(result);
+    // 判定：错误页通常含这些提示；有则抛错，避免继续尝试下载造成困惑
+    if (result.contains('余额不足') ||
+        result.contains('积分不足') ||
+        result.contains('金钱不足') ||
+        result.contains('附件不存在') ||
+        result.contains('未定义操作') ||
+        result.contains('参数错误') ||
+        result.contains('购买失败')) {
+      final msg = parsers.parseDialogMessage(result);
+      throw ForumRequestException(ForumRequestKind.forbidden,
+          msg.isEmpty ? '购买失败，可能余额不足或附件无效' : msg);
+    }
+    // 已购买：走 attachment 下载
+    final dlPath = 'forum.php?mod=attachment&aid=${attachment.aid}&mobile=2';
+    final (bytes, ctype) = await client.downloadBytes(dlPath,
+        referer: info['referer']);
+    return (bytes, ctype, attachment.name);
   }
 
   // ---------- 消息中心 ----------
@@ -217,6 +277,14 @@ class ForumRepository {
     final html = await client.get(urls.noticePath());
     _checkLoginRequired(html);
     return parsers.parseNoticeList(html);
+  }
+
+  /// 我的主题：按当前登录 uid 抓个人中心发帖列表。
+  Future<List<ForumThread>> fetchMyThreads() async {
+    final uid = client.currentUid ?? '';
+    final html = await client.get(urls.myThreadsPath(uid));
+    _checkLoginRequired(html);
+    return parsers.parseThreadList(html);
   }
 
   // ---------- 签到 ----------

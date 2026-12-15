@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'services/download_dir_service.dart';
 import 'services/forum_repository.dart';
 import 'services/search_history_service.dart';
 import 'services/theme_service.dart';
@@ -30,6 +31,7 @@ class _SxsyAppState extends State<SxsyApp> {
       widget.repo.init(),
       ThemeService.instance.init(),
       SearchHistoryService.instance.init(),
+      DownloadDirService.instance.init(),
     ]);
     if (mounted) {
       setState(() {

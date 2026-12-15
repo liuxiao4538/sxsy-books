@@ -86,4 +86,8 @@ class ForumUrlResolver {
 
   /// 个人中心-提醒
   String noticePath() => 'home.php?mod=space&do=notice&mobile=2';
+
+  /// 个人中心-我的主题
+  String myThreadsPath(String uid) =>
+      'home.php?mod=space&uid=$uid&do=thread&view=me&mobile=2';
 }

@@ -176,6 +176,24 @@ class ForumParsers {
   }
 
   /// 解析帖子详情。
+  /// 从正文节点里抽出引用块文字。返回格式："引用者 发表于 时间\n被引用内容"。
+  /// 兼容 div.quote / blockquote / 直接 blockquote 三种写法。
+  String _extractQuote(dom.Element content) {
+    final buffer = StringBuffer();
+    final quotes = <dom.Element>[
+      ...content.querySelectorAll('div.quote'),
+    ];
+    // 若没有 div.quote，退回直接 blockquote
+    if (quotes.isEmpty) quotes.addAll(content.querySelectorAll('blockquote'));
+    for (final q in quotes) {
+      final text = _clean(q.text);
+      if (text.isEmpty) continue;
+      if (buffer.isNotEmpty) buffer.write('\n');
+      buffer.write(text);
+    }
+    return buffer.toString().trim();
+  }
+
   ThreadDetail parseThreadDetail(String html, String fallbackTitle) {
     final doc = html_parser.parse(html);
     final title = _clean(
@@ -187,13 +205,21 @@ class ForumParsers {
       dom.Element? content = post.querySelector('.postmessage, div[id^="postmessage_"]');
       content ??= post.querySelector('.message');
       if (content == null) continue;
-      // 移除交互块，保留正文（含 <img>/<br> 等）
-      for (final sel in ['.reward', '.tags', '.mt10', 'script', 'style', '.post_attlist']) {
+      // 引用块 div.quote/blockquote 单独抽成 quoteText，避免被当成正文重复显示。
+      // 真实结构：<div class="quote"><blockquote><font>某人 发表于 时间</font><br/>
+      // <font>被引用内容...</font></blockquote></div><br/>正文
+      final quoteText = _extractQuote(content);
+
+      // 移除交互块与引用块，保留正文（含 <img>/<br> 等）
+      for (final sel in ['.reward', '.tags', '.mt10', 'script', 'style', '.post_attlist', '.quote', 'blockquote']) {
         for (final el in content.querySelectorAll(sel)) el.remove();
       }
       final bodyHtml = content.innerHtml;
-      if (_clean(bodyHtml.replaceAll(RegExp(r'<[^>]+>'), '')).isEmpty &&
-          !bodyHtml.contains('<img')) continue;
+      final bodyText = _clean(bodyHtml.replaceAll(RegExp(r'<[^>]+>'), ''));
+      // 纯引用楼（正文为空但保留引用）也要显示，否则会被跳过造成引用丢失
+      if (bodyText.isEmpty &&
+          !bodyHtml.contains('<img') &&
+          quoteText.isEmpty) continue;
       final pid = post.attributes['id'] ?? '';
       floors.add(ThreadFloor(
         author: _clean(post.querySelector('.authi .z a, .authi a, .author a')?.text ?? ''),
@@ -201,6 +227,7 @@ class ForumParsers {
         floor: floors.length + 1,
         time: _clean(post.querySelector('.mtime')?.text ?? ''),
         pid: RegExp(r'\d+').firstMatch(pid)?.group(0),
+        quoteText: quoteText,
       ));
     }
 
@@ -209,10 +236,11 @@ class ForumParsers {
       for (final c in doc.querySelectorAll('.message, .t_f, .postcontent, td.t_f')) {
         final h = c.innerHtml;
         if (_clean(h.replaceAll(RegExp(r'<[^>]+>'), '')).isEmpty && !h.contains('<img')) continue;
-        for (final el in c.querySelectorAll('.reward, .tags, .mt10')) el.remove();
+        final quoteText = _extractQuote(c);
+        for (final el in c.querySelectorAll('.reward, .tags, .mt10, .quote, blockquote')) el.remove();
         floors.add(ThreadFloor(
           author: '', contentHtml: c.innerHtml,
-          floor: floors.length + 1, time: '',
+          floor: floors.length + 1, time: '', quoteText: quoteText,
         ));
       }
     }
@@ -311,6 +339,53 @@ class ForumParsers {
       registered: registered, lastVisit: lastVisit,
       signedIn: signedIn, signInfo: signInfo, signinPath: signinPath,
     );
+  }
+
+  /// 从 Discuz 返回的页面/脚本里抠出提示语（showmessage / alert / 纯文本）。
+  String parseDialogMessage(String html) {
+    final text = _clean(html.replaceAll(RegExp(r'<[^>]+>'), ' '));
+    for (final kw in ['余额不足', '积分不足', '金钱不足', '附件不存在', '未定义操作', '参数错误', '购买失败']) {
+      final i = text.indexOf(kw);
+      if (i >= 0) {
+        final end = text.indexOf('。', i);
+        var stop = end > i ? end + 1 : i + kw.length + 20;
+        if (stop > text.length) stop = text.length;
+        final seg = _clean(text.substring(i, stop));
+        return seg.isEmpty ? kw : seg;
+      }
+    }
+    // alert('xxx') 形式
+    final re = RegExp(r'''alert\(['"]([^'"]+)['"]\)''');
+    return re.firstMatch(html)?.group(1) ?? '';
+  }
+
+  /// 解析附件购买确认页：form#attachpayform 的隐藏字段 + 售价/余额。
+  /// 返回 null 表示不是有效购买页（如"未定义操作"）。
+  Map<String, String>? parseAttachPayForm(String html) {
+    final doc = html_parser.parse(html);
+    final form = doc.querySelector('form#attachpayform');
+    if (form == null) return null;
+    String val(String name) {
+      final el = form.querySelector('input[name="$name"]');
+      return (el?.attributes['value'] ?? '').replaceAll('&amp;', '&');
+    }
+    final action = (form.attributes['action'] ?? '').replaceAll('&amp;', '&');
+    // 售价/余额：ul.post_box 里"售价(金钱)"/"购买后余额(金钱)"对应行的值
+    String price = '', balance = '';
+    for (final li in form.querySelectorAll('li.flex-box')) {
+      final label = _clean(li.querySelector('.z')?.text ?? '');
+      final value = _clean(li.querySelector('.flex-3')?.text ?? '');
+      if (label.contains('售价')) price = value;
+      if (label.contains('余额')) balance = value;
+    }
+    return {
+      'action': action,
+      'formhash': val('formhash'),
+      'referer': val('referer'),
+      'aid': val('aid'),
+      'price': price,
+      'balance': balance,
+    };
   }
 
   /// 积分记录：div.home_credit_log > ul > li，每条两个 <p>：

@@ -8,6 +8,7 @@ import '../profile/profile_detail_screen.dart';
 import '../message/message_tab.dart';
 import '../signin/sign_in_screen.dart';
 import '../profile/history_screen.dart';
+import '../profile/my_threads_screen.dart';
 import '../profile/reply_screen.dart';
 import 'home_screen.dart';
 import 'settings_screen.dart';
@@ -243,7 +244,12 @@ class _ProfileTabState extends State<_ProfileTab> {
           Card(
             child: Column(children: [
               _tile(Icons.bookmark_outline, '我的主题',
-                  onTap: () => _notReady('我的主题')),
+                  onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => MyThreadsScreen(repo: widget.repo),
+                        ),
+                      )),
               _divider,
               _tile(Icons.forum_outlined, '我的回复',
                   onTap: () => Navigator.push(
