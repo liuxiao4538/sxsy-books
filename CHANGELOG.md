@@ -5,6 +5,30 @@
 
 ---
 
+## [v2.0.0] — 2026-12-15（分区发帖功能 / 回复后立即显示）
+
+主题：新增各大分区发帖能力（逆向站点 newthread 表单）；修复回复成功后必须退出帖子重进才显示的问题。
+
+### 新增
+- 发帖功能：首页五大分区（综合/小说/图片/视频/站务）版块卡片加「发帖」按钮，弹出该分区版块列表选择后进入发帖页
+- `PostService`：逆向 `forum.php?mod=post&action=newthread&fid=X&mobile=no`，解析 formhash/posttime、主题分类（typeid）、站点发帖规则、验证码（复用 seccode 两步法），成功按 301/302 + Location 判定
+- 小说区模板：解析站点 JS `cfg`（必填书名/作者/章节/状态、强制附件、最少标签数、标题长度），复刻 `buildTitle()` 生成《书名》作者：xx[章节章][状态][备注] 标题，避免空标题被拒
+- 发帖 UI：标题/正文/主题分类/标签/验证码输入，展示站点发帖须知；小说区有强制附件要求时弹确认（APP 不支持附件上传）
+
+### 修复
+- 回复成功后不立即显示：ROOT CAUSE——`_showReplyDialog()` 发布成功后只写本地留档 + SnackBar，未重新拉取楼层。改为成功后 `await _load()` 重新抓取全部楼层并滚到最后一楼，自己的回复当场可见，无需退出重进
+
+### 修改
+- `ForumRepository` 接入 `post` 服务；URL resolver 加 `newThreadPath(fid)`（站点 `mobile=2` 会 302 到 `mobile=no`，直接用 no 模板）
+- 帖子详情页列表加 ScrollController 以支持回复后滚动到底
+
+### 校验
+- `tool/qa_v200.dart` 用真实抓包 HTML 解析 fid2/fid7/fid27 表单、站务区无权限提示，复刻小说标题生成，静态核对服务/UI/入口/版本号全落地（用显式 `check()` 抛错，避免 Dart assert 默认关闭导致假通过）
+- `flutter analyze` 0 error；v1.9.3–v1.9.8 QA 回归通过
+- release APK：versionCode 19 / versionName 2.0.0
+
+---
+
 ## [v1.9.8] — 2026-12-15（收藏即时刷新 / 收藏图标配色）
 
 主题：修复「帖子详情页点收藏后，必须离开 APP 或重启才在收藏列表出现」；收藏按钮改为主题底色 + 星标灰/黄两态。

@@ -69,6 +69,10 @@ class ForumUrlResolver {
   String boardPath(String fid, {int page = 1}) =>
       'forum.php?mod=forumdisplay&fid=$fid&page=$page';
 
+  /// 发帖表单：站点用 mobile=no 的 PC 触屏模板，mobile=2 会 302 到 mobile=no。
+  String newThreadPath(String fid) =>
+      'forum.php?mod=post&action=newthread&fid=$fid&extra=&mobile=no';
+
   String searchPath(String keyword) =>
       'search.php?mod=forum&searchsubmit=yes&srchtxt=${Uri.encodeComponent(keyword)}';
 

@@ -10,6 +10,7 @@ import 'profile_cache_service.dart';
 import 'purchased_attachment_service.dart';
 import 'reply_service.dart';
 import 'reply_draft_service.dart';
+import 'post_service.dart';
 import 'settings_prefs_service.dart';
 import 'sign_in_service.dart';
 import 'site_settings_service.dart';
@@ -24,6 +25,7 @@ class ForumRepository {
     parsers = ForumParsers(urls);
     signIn = SignInService(client, urls);
     reply = ReplyService(client, urls);
+    post = PostService(client, urls);
   }
 
   final ForumSite site;
@@ -33,6 +35,7 @@ class ForumRepository {
   late final ForumParsers parsers;
   late final SignInService signIn;
   late final ReplyService reply;
+  late final PostService post;
 
   FavoriteService get favorites => FavoriteService.instance;
   HistoryService get history => HistoryService.instance;

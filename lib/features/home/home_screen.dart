@@ -7,6 +7,7 @@ import '../../services/quick_view_settings_service.dart';
 import '../../services/search_history_service.dart';
 import '../signin/sign_in_screen.dart';
 import '../thread/thread_screen.dart';
+import '../thread/post_screen.dart';
 
 // 速览设置页与本文件同目录，直接 import
 import 'quick_view_settings_screen.dart';
@@ -254,31 +255,44 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  InkWell(
-                    onTap: () => setState(() {
-                      if (_collapsedGroups.contains(g.name)) {
-                        _collapsedGroups.remove(g.name);
-                      } else {
-                        _collapsedGroups.add(g.name);
-                      }
-                    }),
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
-                      child: Row(children: [
-                        Expanded(
-                          child: Text(g.name,
-                              style: const TextStyle(
-                                  fontSize: 15, fontWeight: FontWeight.w600)),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+                    child: Row(children: [
+                      Expanded(
+                        child: InkWell(
+                          onTap: () => setState(() {
+                            if (_collapsedGroups.contains(g.name)) {
+                              _collapsedGroups.remove(g.name);
+                            } else {
+                              _collapsedGroups.add(g.name);
+                            }
+                          }),
+                          child: Row(children: [
+                            Text(g.name,
+                                style: const TextStyle(
+                                    fontSize: 15, fontWeight: FontWeight.w600)),
+                            const SizedBox(width: 6),
+                            Icon(
+                              _collapsedGroups.contains(g.name)
+                                  ? Icons.expand_more
+                                  : Icons.expand_less,
+                              size: 20,
+                              color: Colors.grey,
+                            ),
+                          ]),
                         ),
-                        Icon(
-                          _collapsedGroups.contains(g.name)
-                              ? Icons.expand_more
-                              : Icons.expand_less,
-                          size: 20,
-                          color: Colors.grey,
+                      ),
+                      TextButton.icon(
+                        onPressed: () => _openPostBoardPicker(g),
+                        icon: const Icon(Icons.edit_outlined, size: 16),
+                        label: const Text('发帖'),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         ),
-                      ]),
-                    ),
+                      ),
+                    ]),
                   ),
                   if (!_collapsedGroups.contains(g.name))
                     Padding(
@@ -316,6 +330,61 @@ class _HomeScreenState extends State<HomeScreen> {
       MaterialPageRoute(
         builder: (_) => ThreadDetailScreen(
             repo: widget.repo, url: t.url, title: t.title),
+      ),
+    );
+  }
+
+  /// 分区「发帖」：弹出该分区下的版块供选择，再进入发帖页。
+  void _openPostBoardPicker(ForumGroup group) {
+    if (!widget.repo.client.isLoggedIn) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('发帖需要先登录账号')));
+      return;
+    }
+    showModalBottomSheet(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text('在「${group.name}」的哪个版块发帖？',
+                  style: const TextStyle(
+                      fontSize: 15, fontWeight: FontWeight.w600)),
+            ),
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                children: group.categories
+                    .where(_visible)
+                    .map((c) => ListTile(
+                          leading: const Icon(Icons.edit_outlined, size: 18),
+                          title: Text(c.name),
+                          trailing: const Icon(Icons.chevron_right, size: 16),
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            _openPost(c);
+                          },
+                        ))
+                    .toList(),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _openPost(ForumCategory c) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PostScreen(
+          repo: widget.repo,
+          fid: c.fid,
+          forumName: c.name,
+        ),
       ),
     );
   }

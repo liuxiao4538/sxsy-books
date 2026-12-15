@@ -525,6 +525,65 @@ class CreditLogItem {
   final String time; // 2026-12-15 15:29
 }
 
+/// 发帖分类选项（select[name=typeid] 里的 value/label）。
+class PostTypeOption {
+  const PostTypeOption({required this.value, required this.label});
+  final String value;
+  final String label;
+}
+
+/// 小说区模板字段规则（站点 JS 里的 cfg 对象）。
+class NovelPostConfig {
+  const NovelPostConfig({
+    required this.enabled,
+    this.requireName = false,
+    this.requireAuthor = false,
+    this.requireChapters = false,
+    this.requireStatus = false,
+    this.requireRemark = false,
+    this.forceAttachment = false,
+    this.forceTags = false,
+    this.minTags = 0,
+    this.maxSubject = 0,
+    this.statusOptions = const [],
+  });
+  final bool enabled;
+  final bool requireName;
+  final bool requireAuthor;
+  final bool requireChapters;
+  final bool requireStatus;
+  final bool requireRemark;
+  final bool forceAttachment;
+  final bool forceTags;
+  final int minTags;
+  final int maxSubject;
+  final List<PostTypeOption> statusOptions;
+}
+
+/// 发帖挑战：从 newthread 表单解析出的动态字段、分类、模板配置与验证码。
+class PostChallenge {
+  const PostChallenge({
+    required this.fields,
+    required this.actionPath,
+    required this.title,
+    this.typeOptions = const [],
+    this.novel,
+    this.captchaBytes,
+    this.captchaRequired = false,
+    this.captchaHash,
+    this.captchaModid,
+  });
+  final Map<String, String> fields; // formhash / posttime / wysiwyg 等 hidden
+  final String actionPath;
+  final String title; // 版块名（从页面标题解析）
+  final List<PostTypeOption> typeOptions;
+  final NovelPostConfig? novel;
+  final List<int>? captchaBytes;
+  final bool captchaRequired;
+  final String? captchaHash;
+  final String? captchaModid;
+}
+
 /// 站内私信会话（来源：home.php?mod=space&do=pm）
 class PmItem {
   const PmItem({

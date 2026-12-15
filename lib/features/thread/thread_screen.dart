@@ -208,6 +208,7 @@ class _ThreadDetailScreenState extends State<ThreadDetailScreen> {
   String? _error;
   bool _isFavorite = false;
   final _favorites = FavoriteService.instance;
+  final _detailScroll = ScrollController();
 
   /// 当前帖子 tid（从 url 解析）
   String get _tid => widget.repo.urls.tidFromHref(widget.url) ?? '';
@@ -219,6 +220,12 @@ class _ThreadDetailScreenState extends State<ThreadDetailScreen> {
       if (mounted) setState(() => _isFavorite = _favorites.contains(_tid));
     });
     _load();
+  }
+
+  @override
+  void dispose() {
+    _detailScroll.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -285,7 +292,23 @@ class _ThreadDetailScreenState extends State<ThreadDetailScreen> {
         ScaffoldMessenger.of(context)
             .showSnackBar(const SnackBar(content: Text('回复已发布')));
       }
+      // 回复成功后立即重新拉取楼层，让新回复当场显示（无需退出重进）。
+      await _load();
+      _scrollToLastFloor();
     }
+  }
+
+  /// 刷新完成后滚到最后一楼——用户自己的回复通常在最底部。
+  void _scrollToLastFloor() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_detailScroll.hasClients) {
+        _detailScroll.animateTo(
+          _detailScroll.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+        );
+      }
+    });
   }
 
   /// 解析失败时的兜底：显示原因 + 用浏览器打开原帖
@@ -327,6 +350,7 @@ class _ThreadDetailScreenState extends State<ThreadDetailScreen> {
       children.add(_FloorCard(floor: f));
     }
     return ListView.separated(
+      controller: _detailScroll,
       padding: const EdgeInsets.all(12),
       itemCount: children.length,
       separatorBuilder: (_, __) => const SizedBox(height: 12),
