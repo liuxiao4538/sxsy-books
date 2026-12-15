@@ -5,6 +5,19 @@
 
 ---
 
+## [v1.9.1] — 2026-12-15（时间前缀数字 / 下载路径修正）
+
+> 主题：用户反馈 2 个 Bug——帖子时间前多出浏览/回复数、附件下载到 app 私有目录而非公共 Download。
+
+### 修复 (Fixed)
+- **帖子时间前缀数字**：真实楼层 `li.mtime` 内含 `<span class="y"><em>浏览数</em><em>回复数</em></span>` + 时间文本，解析器取 `.text` 把统计数字一起带进时间，出现"322461小时前""24820昨天19:53"。新增 `_mtimeText()` helper 先剔除 `span.y` 再取时间；详情页楼层与主题列表两处均已改。真实样本 QA：第1楼由 `25182 514 2026-11-24 21:39:52` 还原为 `2026-11-24 21:39:52`，楼层相对时间无数字粘连。
+- **附件下载路径**：`DownloadDirService.init()` 原用 `getExternalStorageDirectory()` 探测默认值，它返回 app 私有目录 `Android/data/<包名>/files`，拼上 `/Download` 后写入私有空间，文件管理器不可见。改为默认直接使用 `/storage/emulated/0/Download`；因 targetSdk 36 分区存储下 `File` 直写公共目录会被拒，新增原生 `MethodChannel`（`MainActivity.kt` + `download_channel.dart`）通过 `MediaStore.Downloads` 写入，确保公共 Download 真实可见；附件字节用 `Uint8List` 传输避免大文件 OOM。用户自定义的其它目录仍走 File 直写兜底。
+
+### 修改 (Changed)
+- `AndroidManifest.xml`：无需新增权限（MediaStore 写公共 Download 不需要 WRITE_EXTERNAL_STORAGE）。
+
+---
+
 ## [v1.9.0] — 2026-12-15（引用去重 / APP内购买下载 / 我的主题 / 下载目录设置）
 
 > 主题：用户反馈 2 个 Bug（楼层引用重复、付费附件跳浏览器）+ 3 项功能（我的主题真实数据、外观暂缓、下载目录可配置）。继续按网站真实 DOM 与购买表单逆向实现，未动用真实账号扣费。

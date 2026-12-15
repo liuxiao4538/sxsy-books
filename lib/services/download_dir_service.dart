@@ -1,7 +1,6 @@
 // 附件下载目录服务：默认系统 Download 目录，可由用户在设置里输入/选择路径并持久化。
 import 'dart:io';
 
-import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class DownloadDirService {
@@ -21,14 +20,32 @@ class DownloadDirService {
       _dir = saved;
       return;
     }
-    // 未设置过：探测外部存储 Download 目录作为默认
-    try {
-      final ext = await getExternalStorageDirectory();
-      if (ext != null) {
-        final candidate = Directory('${ext.path}/Download');
-        _dir = candidate.path;
-      }
-    } catch (_) {}
+    // 未设置过：直接用公共 Download 目录。
+    // 不能用 getExternalStorageDirectory()——它返回 app 私有目录
+    // /Android/data/<包名>/files，拼上 /Download 后文件管理器看不到。
+    _dir = _fallback;
+  }
+
+  /// 当前目录是否为公共 Download 目录（或其子目录）。
+  /// 公共目录必须走 MediaStore 写入（targetSdk 36 分区存储下 File 直写会被拒）。
+  bool get isPublicDownload {
+    final p = _dir.replaceAll('\\', '/');
+    return p == '/storage/emulated/0/Download' ||
+        p == '/sdcard/Download' ||
+        p.startsWith('/storage/emulated/0/Download/') ||
+        p.startsWith('/sdcard/Download/');
+  }
+
+  /// 相对公共 Download 的子目录（交给 MediaStore 的 RELATIVE_PATH）。
+  String get relativeSubDir {
+    final p = _dir.replaceAll('\\', '/');
+    for (final root in const [
+      '/storage/emulated/0/Download/',
+      '/sdcard/Download/'
+    ]) {
+      if (p.startsWith(root)) return p.substring(root.length);
+    }
+    return '';
   }
 
   Future<void> setDir(String value) async {

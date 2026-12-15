@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
@@ -8,6 +9,7 @@ import 'package:html/parser.dart' as html_parser;
 import 'package:html/dom.dart' as dom;
 
 import '../../models/forum_models.dart';
+import '../../services/download_channel.dart';
 import '../../services/download_dir_service.dart';
 import '../../services/favorite_service.dart';
 import '../../services/forum_repository.dart';
@@ -509,9 +511,20 @@ class _AttachmentCardState extends State<_AttachmentCard> {
   bool _downloading = false;
 
   /// 把字节写入用户在设置里配置的下载目录，返回文件路径。
+  /// 公共 Download 目录走原生 MediaStore（分区存储下 File 直写会被拒且文件管理器不可见）；
+  /// 用户自定义的其它目录走 File 直写兜底。
   Future<String> _saveBytes(List<int> bytes, String name) async {
-    final dir = await DownloadDirService.instance.resolved();
+    final svc = DownloadDirService.instance;
     final safe = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+    if (svc.isPublicDownload) {
+      final path = await DownloadChannel.instance.saveBytes(
+        fileName: safe,
+        bytes: Uint8List.fromList(bytes),
+        subDir: svc.relativeSubDir,
+      );
+      if (path.isNotEmpty) return path;
+    }
+    final dir = await svc.resolved();
     final file = File('${dir.path}/$safe');
     await file.writeAsBytes(bytes, flush: true);
     return file.path;

@@ -24,6 +24,17 @@ class ForumParsers {
   String _clean(String s) => s.replaceAll(RegExp(r'\s+'), ' ').trim();
   int _num(String? s) => int.tryParse(_clean(s ?? '').replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
 
+  /// 取 .mtime 里的时间文本。真实楼层 .mtime 结构：
+  ///   <li class="mtime"><span class="y"><em>浏览</em><em>回复</em></span>2026-11-24 21:39:52</li>
+  /// span.y 是浏览/回复统计，必须剔除，否则时间前面会多出数字（如 322461小时前）。
+  /// 用 clone 剔除以免影响同一 doc 后续解析；纯时间元素无 .y 时结果不变。
+  String _mtimeText(dom.Element? el) {
+    if (el == null) return '';
+    final copy = el.clone(true);
+    for (final y in copy.querySelectorAll('.y, span.y')) y.remove();
+    return _clean(copy.text);
+  }
+
   /// 解析首页版块列表（带所属分区）。
   List<ForumCategory> parseCategories(String html) {
     final doc = html_parser.parse(html);
@@ -130,7 +141,7 @@ class ForumParsers {
       if (title.isEmpty) continue;
 
       final author = _clean(item.querySelector('.muser .mmc, .sxsy-thread-author a')?.text ?? '');
-      final time = _clean(item.querySelector('.mtime')?.text ?? '');
+      final time = _mtimeText(item.querySelector('.mtime'));
       final forumName = _clean(item.querySelector('.threadlist_foot li.mr a')?.text ?? '')
           .replaceFirst(RegExp(r'^#'), '');
 
@@ -225,7 +236,7 @@ class ForumParsers {
         author: _clean(post.querySelector('.authi .z a, .authi a, .author a')?.text ?? ''),
         contentHtml: bodyHtml,
         floor: floors.length + 1,
-        time: _clean(post.querySelector('.mtime')?.text ?? ''),
+        time: _mtimeText(post.querySelector('.mtime')),
         pid: RegExp(r'\d+').firstMatch(pid)?.group(0),
         quoteText: quoteText,
       ));
