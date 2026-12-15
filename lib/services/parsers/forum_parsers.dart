@@ -280,16 +280,43 @@ class ForumParsers {
       if (aidM != null) aid = aidM.group(1) ?? '';
       final tidM = RegExp(r'tid=(\d+)').firstMatch(href);
       if (tidM != null) atid = tidM.group(1) ?? '';
+      // 站点三种附件状态（已按真实登录态 DOM 校准）：
+      //   1) 免费附件：mod=attachment + base64 aid，无"售价"，无 attachpay 链接
+      //   2) 付费未购：action=attachpay + 数字 aid，有"售价"，含 [购买] 链接
+      //   3) 付费已购：mod=attachment + base64 aid，仍显示"售价"，但已无 attachpay 购买链接
+      // 关键判据：paid 看是否有售价/购买链接；purchased 看"付费且购买链接已消失"。
       final isPaid = payLink != null || priceRe != null;
+      final isPurchased = isPaid && payLink == null && freeLink != null;
+      // 稳定数字 aid：已购附件的 base64 aid 首段是数字附件 ID，或取"记录"链接里的数字 aid。
+      var stableAid = aid;
+      if (stableAid.isEmpty) {
+        final rec = attLi.querySelector('a[href*="viewattachpayments"]');
+        final recM = rec != null
+            ? RegExp(r'aid=(\d+)').firstMatch(rec.attributes['href'] ?? '')
+            : null;
+        if (recM != null) {
+          stableAid = recM.group(1) ?? '';
+        } else {
+          final b64M = RegExp(r'aid=([A-Za-z0-9%]+={0,2})').firstMatch(href);
+          if (b64M != null) {
+            try {
+              final decoded = utf8.decode(base64.decode(
+                  Uri.decodeComponent(b64M.group(1) ?? '')));
+              stableAid = decoded.split('|').first;
+            } catch (_) {}
+          }
+        }
+      }
       attachment = ThreadAttachment(
         name: attName,
         path: href,
         size: sizeText,
         downloads: downloadRe?.group(1) ?? '',
         paid: isPaid,
+        purchased: isPurchased,
         price: priceRe != null ? _clean(priceRe.group(1) ?? '') : '',
         tid: atid,
-        aid: aid,
+        aid: stableAid,
       );
     }
 

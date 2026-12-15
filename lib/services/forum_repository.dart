@@ -7,6 +7,7 @@ import 'favorite_service.dart';
 import 'history_service.dart';
 import 'parsers/forum_parsers.dart';
 import 'profile_cache_service.dart';
+import 'purchased_attachment_service.dart';
 import 'reply_service.dart';
 import 'sign_in_service.dart';
 
@@ -32,6 +33,7 @@ class ForumRepository {
   FavoriteService get favorites => FavoriteService.instance;
   HistoryService get history => HistoryService.instance;
   ProfileCacheService get profileCache => ProfileCacheService.instance;
+  PurchasedAttachmentService get purchased => PurchasedAttachmentService.instance;
 
   Future<void> init() async {
     await client.restoreCookies();
@@ -40,6 +42,7 @@ class ForumRepository {
       history.init(),
       reply.init(),
       profileCache.init(),
+      purchased.init(),
     ]);
   }
 
@@ -180,17 +183,46 @@ class ForumRepository {
   }
 
   // ---------- 附件下载 ----------
-  /// 下载免费附件到内存（带登录 Cookie），返回 (字节, content-type, 建议文件名)。
+  /// 判定附件是否已购买：站点 DOM 判定（purchased）或本地已购记录（按数字 aid）。
+  bool isAttachmentPurchased(ThreadAttachment attachment) =>
+      attachment.purchased ||
+      purchased.contains(attachment.aid) ||
+      (attachment.path.contains('mod=attachment') &&
+          !attachment.path.contains('attachpay') &&
+          attachment.aid.isNotEmpty);
+
+  /// 下载免费/已购附件到内存（带登录 Cookie），返回 (字节, content-type, 建议文件名)。
+  /// 已购附件的 base64 复合 aid 带时效；若缓存链接失效，重抓帖子页拿最新直链重试。
   Future<(List<int>, String, String)> downloadAttachment(
-      ThreadAttachment attachment) async {
+    ThreadAttachment attachment, {
+    String tid = '',
+  }) async {
     String path = attachment.path;
     // 若手上只有 attachpay 链接，尝试还原成 attachment 下载链接（已购附件可直接下）
     if (path.contains('action=attachpay') && attachment.aid.isNotEmpty) {
       path = 'forum.php?mod=attachment&aid=${attachment.aid}&mobile=2';
     }
-    final (bytes, ctype) = await client.downloadBytes(path,
-        referer: client.uri(urls.homePath()).toString());
-    return (bytes, ctype, attachment.name);
+    final effTid = tid.isNotEmpty ? tid : attachment.tid;
+    final referer = client.uri(urls.homePath()).toString();
+    try {
+      final (bytes, ctype) = await client.downloadBytes(path, referer: referer);
+      return (bytes, ctype, attachment.name);
+    } on ForumRequestException {
+      // 已购附件 stale 兜底：重抓帖子页获取最新的 base64 直链再试一次。
+      if (effTid.isEmpty || !isAttachmentPurchased(attachment)) rethrow;
+      final freshHtml =
+          await client.get('forum.php?mod=viewthread&tid=$effTid&mobile=2');
+      final fresh = parsers.parseThreadDetail(freshHtml, '');
+      final freshAtt = fresh.attachment;
+      final freshPath = freshAtt?.path ?? '';
+      if (freshPath.isEmpty ||
+          freshPath == path ||
+          !freshPath.contains('mod=attachment')) {
+        rethrow;
+      }
+      final (bytes, ctype) = await client.downloadBytes(freshPath, referer: referer);
+      return (bytes, ctype, attachment.name);
+    }
   }
 
   /// 付费附件的购买页地址（保留：供"在浏览器购买"备用入口）。
@@ -258,6 +290,9 @@ class ForumRepository {
       throw ForumRequestException(ForumRequestKind.forbidden,
           msg.isEmpty ? '购买失败，可能余额不足或附件无效' : msg);
     }
+    // POST 通过即已扣费购买成功：先落本地已购记录，避免下载失败时二次扣费。
+    final paidAid = (info['aid'] ?? attachment.aid).trim();
+    if (paidAid.isNotEmpty) await purchased.markPurchased(paidAid);
     // 已购买：优先用购买页提供的真实下载链接（base64 复合 aid，带时效性）。
     // 站点只认这个复合 aid，纯数字 aid 会返回"该附件无法读取"HTML。
     // 兜底顺序：购买页 downloadUrl → 帖子页自带 path（已购时是 base64 链接）→ 纯数字 aid
@@ -272,7 +307,7 @@ class ForumRepository {
       final (bytes, ctype) =
           await client.downloadBytes(dlPath, referer: info['referer']);
       return (bytes, ctype, attachment.name);
-    } on ForumRequestException catch (first) {
+    } on ForumRequestException {
       // 购买刚完成，购买页里的 base64 aid（带时间戳）可能已过期。
       // 重抓帖子页——已购后帖子页会给出最新的 base64 下载链接，再试一次。
       if (effTid.isEmpty) rethrow;

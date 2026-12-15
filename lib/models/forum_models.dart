@@ -137,6 +137,7 @@ class ThreadAttachment {
     this.size = '',
     this.downloads = '',
     this.paid = false,
+    this.purchased = false,
     this.price = '',
     this.tid = '',
     this.aid = '',
@@ -146,6 +147,7 @@ class ThreadAttachment {
   final String size;
   final String downloads;
   final bool paid; // 是否需要金钱/积分购买
+  final bool purchased; // 付费附件是否已购买（站点已给直链，无需再次购买）
   final String price; // 如 "1 金钱"
   final String tid;
   final String aid;

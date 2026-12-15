@@ -513,6 +513,20 @@ class _AttachmentCard extends StatefulWidget {
 
 class _AttachmentCardState extends State<_AttachmentCard> {
   bool _downloading = false;
+  // 站点直链已判定已购，或本地已购记录命中，则视为已购买。
+  late bool _purchased =
+      widget.attachment.purchased || widget.repo.isAttachmentPurchased(widget.attachment);
+
+  @override
+  void initState() {
+    super.initState();
+    // 本地已购记录在 APP 启动时异步加载，这里再次刷新以免时序导致漏判。
+    widget.repo.purchased.init().then((_) {
+      if (!mounted) return;
+      final now = widget.repo.isAttachmentPurchased(widget.attachment);
+      if (now != _purchased) setState(() => _purchased = now);
+    });
+  }
 
   /// 把字节写入用户在设置里配置的下载目录，返回文件路径。
   /// 公共 Download 目录走原生 MediaStore（分区存储下 File 直写会被拒且文件管理器不可见）；
@@ -546,6 +560,21 @@ class _AttachmentCardState extends State<_AttachmentCard> {
     try {
       final (bytes, _, name) =
           await widget.repo.downloadAttachment(widget.attachment);
+      final path = await _saveBytes(bytes, name);
+      _toast('已下载到：$path');
+    } catch (e) {
+      _toast('下载失败：$e');
+    } finally {
+      if (mounted) setState(() => _downloading = false);
+    }
+  }
+
+  /// 已购付费附件：不再走购买页，直接凭站点直链下载（stale 由 repo 重抓兜底）。
+  Future<void> _downloadPurchased() async {
+    setState(() => _downloading = true);
+    try {
+      final (bytes, _, name) = await widget.repo.downloadAttachment(
+          widget.attachment, tid: widget.tid);
       final path = await _saveBytes(bytes, name);
       _toast('已下载到：$path');
     } catch (e) {
@@ -596,6 +625,7 @@ class _AttachmentCardState extends State<_AttachmentCard> {
       final (bytes, _, name) = await widget.repo.purchaseAndDownload(
           widget.attachment, info,
           tid: widget.tid);
+      if (mounted) setState(() => _purchased = true);
       final path = await _saveBytes(bytes, name);
       _toast('购买成功，已下载到：$path');
     } catch (e) {
@@ -624,15 +654,15 @@ class _AttachmentCardState extends State<_AttachmentCard> {
           ]),
           const SizedBox(height: 6),
           Text(
-            att.paid
-                ? '${att.size}${att.downloads.isNotEmpty ? ' · 下载 ${att.downloads} 次' : ''} · 售价 ${att.price}'
-                : '${att.size}${att.downloads.isNotEmpty ? ' · 下载 ${att.downloads} 次' : ''}',
+            '${att.size}${att.downloads.isNotEmpty ? ' · 下载 ${att.downloads} 次' : ''}'
+            '${att.paid ? ' · 售价 ${att.price}' : ''}'
+            '${att.paid && _purchased ? ' · 已购买' : ''}',
             style: const TextStyle(fontSize: 11, color: Colors.grey),
           ),
           const SizedBox(height: 10),
           SizedBox(
             width: double.infinity,
-            child: att.paid
+            child: att.paid && !_purchased
                 ? ElevatedButton.icon(
                     onPressed: _downloading ? null : _purchase,
                     icon: _downloading
@@ -642,15 +672,18 @@ class _AttachmentCardState extends State<_AttachmentCard> {
                     label: Text(_downloading ? '购买下载中…' : '购买并下载附件（${att.price}）'),
                   )
                 : ElevatedButton.icon(
-                    onPressed: _downloading ? null : _download,
+                    onPressed: _downloading ? null
+                        : (att.paid ? _downloadPurchased : _download),
                     icon: _downloading
                         ? const SizedBox(width: 18, height: 18,
                             child: CircularProgressIndicator(strokeWidth: 2))
                         : const Icon(Icons.download, size: 18),
-                    label: Text(_downloading ? '下载中…' : '查看/下载附件'),
+                    label: Text(_downloading
+                        ? '下载中…'
+                        : (att.paid ? '下载该附件' : '查看/下载附件')),
                   ),
           ),
-          if (att.downloads.isNotEmpty && !att.paid)
+          if (att.downloads.isNotEmpty && (!att.paid || _purchased))
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: Text('下载到：${DownloadDirService.instance.dir}',
