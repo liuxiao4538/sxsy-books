@@ -326,7 +326,6 @@ class _ThreadDetailScreenState extends State<ThreadDetailScreen> {
     for (final f in detail.floors) {
       children.add(_FloorCard(floor: f));
     }
-    children.add(_actionBar());
     return ListView.separated(
       padding: const EdgeInsets.all(12),
       itemCount: children.length,
@@ -335,27 +334,29 @@ class _ThreadDetailScreenState extends State<ThreadDetailScreen> {
     );
   }
 
-  Widget _actionBar() {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-          children: [
-            TextButton.icon(
-              onPressed: _toggleFavorite,
-              icon: Icon(_isFavorite ? Icons.star : Icons.star_border,
-                  color: _isFavorite ? Colors.amber : null),
-              label: Text(_isFavorite ? '已收藏' : '收藏'),
-            ),
-            TextButton.icon(
-              onPressed: _showReplyDialog,
-              icon: const Icon(Icons.reply),
-              label: const Text('回复'),
-            ),
-          ],
+  /// 右下角悬浮收藏/回复按钮（参考截图悬浮 FAB）。
+  Widget _floatingActions() {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        FloatingActionButton.small(
+          heroTag: 'fav',
+          backgroundColor: _isFavorite ? Colors.amber : Colors.white,
+          onPressed: _toggleFavorite,
+          tooltip: _isFavorite ? '取消收藏' : '收藏',
+          child: Icon(Icons.star,
+              color: _isFavorite ? Colors.white : Colors.amber),
         ),
-      ),
+        const SizedBox(height: 12),
+        FloatingActionButton(
+          heroTag: 'reply',
+          backgroundColor: Theme.of(context).colorScheme.primary,
+          onPressed: _showReplyDialog,
+          tooltip: '回复',
+          child: const Icon(Icons.edit),
+        ),
+      ],
     );
   }
 
@@ -375,6 +376,10 @@ class _ThreadDetailScreenState extends State<ThreadDetailScreen> {
               : _detail == null || _detail!.floors.isEmpty
                   ? _errorWithBrowserFallback('帖子内容解析为空，可能是模板结构不同或登录态失效')
                   : _buildDetailView(),
+      // 收藏/回复固定右下角，滚动时始终可见（参考图片二）。
+      floatingActionButton: (!_loading && _error == null && _detail != null)
+          ? _floatingActions()
+          : null,
     );
   }
 }

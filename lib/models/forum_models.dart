@@ -138,6 +138,8 @@ class ThreadDetail {
     this.replyFormhash = '',
     this.replyPath = '',
     this.fid = '',
+    this.totalPages = 1,
+    this.currentPage = 1,
     this.attachment,
   });
   final String title;
@@ -145,6 +147,8 @@ class ThreadDetail {
   final String replyFormhash;
   final String replyPath;
   final String fid; // 回复提交需要
+  final int totalPages; // 帖子总页数（Discuz 每页 10 楼）
+  final int currentPage; // 当前页
   final ThreadAttachment? attachment;
 }
 
@@ -265,10 +269,21 @@ class UserProfile {
 
 /// 搜索结果（含统计信息）
 class SearchResult {
-  const SearchResult({required this.threads, this.total = 0, this.keyword = ''});
+  const SearchResult({
+    required this.threads,
+    this.total = 0,
+    this.keyword = '',
+    this.totalPages = 1,
+    this.currentPage = 1,
+    this.searchId = '',
+  });
   final List<ForumThread> threads;
   final int total;
   final String keyword;
+  final int totalPages;
+  final int currentPage;
+  /// Discuz 搜索分页用 searchid（第2页起），不用 srchtxt。
+  final String searchId;
 }
 
 // ---------- v1.7.0 新增：签到 / 收藏 / 历史 / 回复 ----------

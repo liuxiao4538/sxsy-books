@@ -186,6 +186,18 @@ class ForumParsers {
     return 0;
   }
 
+  /// 搜索分页元数据：总页数 + 当前页 + searchid。
+  ({int totalPages, int currentPage, String searchId}) parseSearchPages(String html) {
+    final sid = RegExp(r'searchid=(\d+)').firstMatch(html)?.group(1) ?? '';
+    final current = int.tryParse(
+            RegExp(r'<div class="pg">\s*<strong>(\d+)</strong>')
+                    .firstMatch(html)
+                    ?.group(1) ??
+                '') ?? 1;
+    final total = _totalPagesFrom(html, current);
+    return (totalPages: total, currentPage: current, searchId: sid);
+  }
+
   /// 解析帖子详情。
   /// 从正文节点里抽出引用块文字。返回格式："引用者 发表于 时间\n被引用内容"。
   /// 兼容 div.quote / blockquote / 直接 blockquote 三种写法。
@@ -332,12 +344,43 @@ class ForumParsers {
     final fidMatch = RegExp(r'action=reply&(?:amp;)?fid=(\d+)').firstMatch(html);
     if (fidMatch != null) fid = fidMatch.group(1) ?? '';
 
+    final currentPage = _pageParamFrom(html) ?? 1;
+    final totalPages = _totalPagesFrom(html, currentPage);
+
     return ThreadDetail(
       title: title, floors: floors,
       replyFormhash: replyFormhash, replyPath: replyPath,
       fid: fid,
+      totalPages: totalPages,
+      currentPage: currentPage,
       attachment: attachment,
     );
+  }
+
+  /// 从分页块解析总页数：<span title="共 4 页"> / 4 页</span>、"/ 4 页"、页码链接最大值。
+  int _totalPagesFrom(String html, int current) {
+    var m = RegExp(r'共\s*(\d+)\s*页').firstMatch(html);
+    m ??= RegExp(r'/\s*(\d+)\s*页').firstMatch(html);
+    if (m != null) {
+      final n = int.tryParse(m.group(1) ?? '') ?? 1;
+      if (n > 0) return n;
+    }
+    // 兜底：取所有 page=N 的最大值
+    final pages = RegExp(r'page=(\d+)').allMatches(html)
+        .map((x) => int.tryParse(x.group(1) ?? '') ?? 1).toList();
+    if (pages.isNotEmpty) {
+      final max = pages.reduce((a, b) => a > b ? a : b);
+      if (max > current) return max;
+    }
+    return 1;
+  }
+
+  /// 提取当前页 page 参数（输入框 value 或选中的 strong）。
+  int? _pageParamFrom(String html) {
+    final m = RegExp(r'name="custompage"[^>]*value="(\d+)"').firstMatch(html);
+    if (m != null) return int.tryParse(m.group(1) ?? '');
+    final strong = RegExp(r'<div class="pg[^"]*">\s*<strong>(\d+)</strong>').firstMatch(html);
+    return strong != null ? int.tryParse(strong.group(1) ?? '') : null;
   }
 
   /// 解析用户资料。

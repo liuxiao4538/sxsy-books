@@ -102,22 +102,58 @@ class ForumRepository {
     final html = await client.get(urls.relativePath(url));
     _checkLoginRequired(html);
     final detail = parsers.parseThreadDetail(html, '');
-    final cleaned = detail.floors
+    final totalPages = detail.totalPages;
+
+    // 加载全部楼层：Discuz 每页 10 楼，逐页抓取并按 pid 去重。
+    final seen = <String>{};
+    final allFloors = <ThreadFloor>[...detail.floors];
+    for (final f in allFloors) {
+      if (f.pid != null) seen.add(f.pid!);
+    }
+    for (var page = 2; page <= totalPages && page <= 50; page++) {
+      try {
+        final pageHtml = await client.get(urls.threadPagePath(url, page),
+            referer: client.uri(urls.relativePath(url)).toString());
+        final pageDetail = parsers.parseThreadDetail(pageHtml, detail.title);
+        for (final f in pageDetail.floors) {
+          final key = f.pid ?? '${page}_${f.floor}_${f.author}';
+          if (seen.add(key)) allFloors.add(f);
+        }
+      } catch (_) {
+        // 单页失败不影响已加载楼层，继续下一页。
+      }
+    }
+
+    final cleaned = allFloors
         .map((f) => ThreadFloor(
               author: f.author,
               contentHtml: cleanContentHtml(f.contentHtml),
               floor: f.floor,
               time: f.time,
               pid: f.pid,
+              quoteText: f.quoteText,
             ))
         .where((f) => f.contentHtml.trim().isNotEmpty)
         .toList();
+    // 重排楼层号，避免翻页后从 1 重新计数。
+    for (var i = 0; i < cleaned.length; i++) {
+      cleaned[i] = ThreadFloor(
+        author: cleaned[i].author,
+        contentHtml: cleaned[i].contentHtml,
+        floor: i + 1,
+        time: cleaned[i].time,
+        pid: cleaned[i].pid,
+        quoteText: cleaned[i].quoteText,
+      );
+    }
     return ThreadDetail(
       title: detail.title,
       floors: cleaned,
       replyFormhash: detail.replyFormhash,
       replyPath: detail.replyPath,
       fid: detail.fid,
+      totalPages: totalPages,
+      currentPage: detail.currentPage,
       attachment: detail.attachment,
     );
   }
@@ -170,13 +206,23 @@ class ForumRepository {
   Future<List<ForumThread>> search(String keyword) async =>
       (await searchWithTotal(keyword)).threads;
 
-  Future<SearchResult> searchWithTotal(String keyword) async {
-    final html = await client.get(urls.searchPath(keyword));
+  Future<SearchResult> searchWithTotal(String keyword,
+      {int page = 1, String searchId = ''}) async {
+    // Discuz 搜索：第1页用 srchtxt 生成 searchid，第2页起用 searchid 翻页。
+    final path = (page > 1 && searchId.isNotEmpty)
+        ? urls.searchPagePath(searchId, page)
+        : urls.searchPath(keyword);
+    final html = await client.get(path);
     _checkLoginRequired(html);
+    final meta = parsers.parseSearchPages(html);
     return SearchResult(
       threads: parsers.parseThreadList(html),
       total: parsers.parseSearchTotal(html),
       keyword: keyword,
+      totalPages: meta.totalPages,
+      // 站点第2页起分页块可能无 <strong> 当前页标记，直接以请求页为准。
+      currentPage: page,
+      searchId: meta.searchId.isNotEmpty ? meta.searchId : searchId,
     );
   }
 

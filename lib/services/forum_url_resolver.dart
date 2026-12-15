@@ -72,6 +72,18 @@ class ForumUrlResolver {
   String searchPath(String keyword) =>
       'search.php?mod=forum&searchsubmit=yes&srchtxt=${Uri.encodeComponent(keyword)}';
 
+  /// 搜索第 2 页起用 searchid（Discuz 机制），不需要 srchtxt。
+  String searchPagePath(String searchId, int page) =>
+      'search.php?mod=forum&searchid=$searchId&orderby=dateline'
+      '&ascdesc=desc&searchsubmit=yes&mobile=2&page=$page';
+
+  /// 帖子详情某页：优先用查询参数（与站点真实分页链接一致）。
+  String threadPagePath(String url, int page) {
+    final tid = tidFromHref(url);
+    if (tid == null) return relativePath(url);
+    return 'forum.php?mod=viewthread&tid=$tid&extra=&page=$page&mobile=2';
+  }
+
   String captchaPath(String update, String idhash) =>
       'misc.php?mod=seccode&update=$update&idhash=$idhash';
 

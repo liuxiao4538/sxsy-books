@@ -335,6 +335,9 @@ class _SearchTabState extends State<SearchTab> {
   List<ForumThread> _results = [];
   int _total = 0;
   String _keyword = '';
+  int _page = 1;
+  int _totalPages = 1;
+  String _searchId = '';
   bool _loading = false;
   bool _searched = false;
   String? _error;
@@ -349,6 +352,7 @@ class _SearchTabState extends State<SearchTab> {
     });
   }
 
+  /// 新搜索（第1页）。
   Future<void> _search([String? keyword]) async {
     final key = (keyword ?? _controller.text).trim();
     if (key.isEmpty) return;
@@ -359,13 +363,29 @@ class _SearchTabState extends State<SearchTab> {
       _loading = true;
       _searched = true;
       _error = null;
+      _page = 1;
+      _searchId = '';
     });
+    await _fetchPage(key, 1, '');
+  }
+
+  /// 翻页：复用 searchid。
+  Future<void> _goPage(int page) async {
+    if (page < 1 || page > _totalPages || _loading || _keyword.isEmpty) return;
+    setState(() => _loading = true);
+    await _fetchPage(_keyword, page, _searchId);
+  }
+
+  Future<void> _fetchPage(String key, int page, String sid) async {
     try {
-      final r = await widget.repo.searchWithTotal(key);
+      final r = await widget.repo.searchWithTotal(key, page: page, searchId: sid);
       if (mounted) setState(() {
         _results = r.threads;
         _total = r.total;
         _keyword = key;
+        _page = r.currentPage;
+        _totalPages = r.totalPages;
+        _searchId = r.searchId;
       });
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
@@ -445,7 +465,9 @@ class _SearchTabState extends State<SearchTab> {
         child: Align(
           alignment: Alignment.centerLeft,
           child: Text(
-            _total > 0 ? '共 $_total 条结果 · 第 1 页' : '找到 ${_results.length} 条结果',
+            _total > 0
+                ? '共 $_total 条结果 · 第 $_page/$_totalPages 页'
+                : '找到 ${_results.length} 条结果',
             style: const TextStyle(color: Colors.grey, fontSize: 13),
           ),
         ),
@@ -458,6 +480,34 @@ class _SearchTabState extends State<SearchTab> {
           itemBuilder: (_, i) => _resultTile(_results[i]),
         ),
       ),
+      // 翻页控件：位于结果列表底部，即底部 5 个功能键上方。
+      if (_totalPages > 1)
+        Container(
+          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.surface,
+            border: Border(top: BorderSide(color: Colors.grey.shade300)),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              TextButton.icon(
+                onPressed: (_page > 1 && !_loading) ? () => _goPage(_page - 1) : null,
+                icon: const Icon(Icons.chevron_left),
+                label: const Text('上一页'),
+              ),
+              Text('第 $_page / $_totalPages 页',
+                  style: const TextStyle(fontSize: 13)),
+              TextButton.icon(
+                onPressed: (_page < _totalPages && !_loading)
+                    ? () => _goPage(_page + 1)
+                    : null,
+                icon: const Icon(Icons.chevron_right),
+                label: const Text('下一页'),
+              ),
+            ],
+          ),
+        ),
     ]);
   }
 
