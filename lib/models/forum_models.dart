@@ -126,18 +126,26 @@ class ThreadDetail {
   final ThreadAttachment? attachment;
 }
 
-/// 帖子附件（小说资源帖的 txt 下载）
+/// 帖子附件（小说资源帖的 txt/epub 下载）
 class ThreadAttachment {
   const ThreadAttachment({
     required this.name,
     required this.path,
     this.size = '',
     this.downloads = '',
+    this.paid = false,
+    this.price = '',
+    this.tid = '',
+    this.aid = '',
   });
   final String name;
   final String path;
   final String size;
   final String downloads;
+  final bool paid; // 是否需要金钱/积分购买
+  final String price; // 如 "1 金钱"
+  final String tid;
+  final String aid;
 }
 
 /// 用户资料（我的页）
@@ -166,6 +174,34 @@ class UserProfile {
   final bool signedIn;
   final String signinPath;
   final String signInfo;
+
+  UserProfile copyWith({
+    String? username,
+    String? uid,
+    String? group,
+    int? credits,
+    int? money,
+    int? contribution,
+    String? registered,
+    String? lastVisit,
+    bool? signedIn,
+    String? signinPath,
+    String? signInfo,
+  }) {
+    return UserProfile(
+      username: username ?? this.username,
+      uid: uid ?? this.uid,
+      group: group ?? this.group,
+      credits: credits ?? this.credits,
+      money: money ?? this.money,
+      contribution: contribution ?? this.contribution,
+      registered: registered ?? this.registered,
+      lastVisit: lastVisit ?? this.lastVisit,
+      signedIn: signedIn ?? this.signedIn,
+      signinPath: signinPath ?? this.signinPath,
+      signInfo: signInfo ?? this.signInfo,
+    );
+  }
 }
 
 /// 搜索结果（含统计信息）
@@ -399,6 +435,46 @@ class ReplyItem {
         pid: (j['pid'] ?? '').toString(),
         synced: j['synced'] == true,
       );
+}
+
+/// 积分流水记录（来源：home.php?mod=spacecp&ac=credit&op=log）
+class CreditLogItem {
+  const CreditLogItem({
+    required this.action,
+    required this.change,
+    required this.detail,
+    required this.time,
+  });
+  final String action; // 每日签到 / 购买附件 / 积分规则 …
+  final String change; // 金钱 +2 / 金钱 -1
+  final String detail; // 说明（如"购买 xxx 的附件支出积分"）
+  final String time; // 2026-12-15 15:29
+}
+
+/// 站内私信会话（来源：home.php?mod=space&do=pm）
+class PmItem {
+  const PmItem({
+    required this.who,
+    required this.summary,
+    required this.time,
+    required this.href,
+  });
+  final String who; // 对方用户名
+  final String summary; // 最后一条消息摘要
+  final String time;
+  final String href;
+}
+
+/// 系统提醒（来源：home.php?mod=space&do=notice）
+class NoticeItem {
+  const NoticeItem({
+    required this.type,
+    required this.body,
+    required this.time,
+  });
+  final String type; // system / 好友 / 帖子 …
+  final String body; // 提醒正文（去掉屏蔽/删除按钮）
+  final String time;
 }
 
 /// 请求错误分类，对应 south-plus-pro 的 ForumRequestException。

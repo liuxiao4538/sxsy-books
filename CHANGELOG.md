@@ -5,6 +5,43 @@
 
 ---
 
+## [v1.8.0] — 2026-12-15（账号资料 / Cookie 登录 / 消息中心 / 附件内下载）
+
+> 主题：用户反馈账号加载显示异常 + 账号资料入口 + 3 项新增（Cookie 登录、附件内下载、消息中心）+ 2 项 UI 修改。继续以登录态 Cookie 抓真实页面（积分记录/消息/提醒/资料/付费附件帖）逐项按真实 DOM 逆向实现。
+
+### 新增 (Added)
+- **账号个人资料页**：点击"我的"页账号卡片进入，展示网站真实字段（用户名/用户组/UID/注册时间/最后访问/积分/金钱/贡献），并提供"在网站编辑个人资料"入口（浏览器打开 `home.php?mod=spacecp`）。
+- **Cookie 验证登录**：登录页新增"使用 Cookie 登录"——粘贴浏览器 F12 复制的整段 Cookie 请求头，APP 导入会话后抓个人中心验证，成功即进入。附获取指引。值中含 `=` 时按首个 `=` 切分，兼容 Discuz 动态 cookiepre。
+- **消息中心（底部第 4 个 tab）**：由占位页替换为真实三合一页面——
+  - **积分记录**：解析 `home.php?mod=spacecp&ac=credit&op=log`，展示操作名、`金钱 ±N`、说明、时间（真实样本 20 条，收入 `+2` / 购买附件 `-1`）。
+  - **消息**：解析 `home.php?mod=space&do=pm` 私信会话。
+  - **提醒**：解析 `home.php?mod=space&do=notice`（真实样本："用户组升级为流民"）。
+  - 三个子页各自独立下拉刷新、加载/空/错误态；游客态显示登录引导。
+
+### 修改 (Changed)
+- 附件查看/下载：免费附件由"跳转默认浏览器"改为 **APP 内直接下载**到外部存储 `Download` 目录（带登录 Cookie，用 `downloadBytes`），下载完成提示路径；付费附件（售价 N 金钱）不自动扣费，弹窗说明后引导浏览器完成购买。
+- 首页速览四栏 TabBar 改为 `isScrollable: false` 固定等宽，"精华帖子"不再被挤出截断；下方 `TabBarView` 仍可左右滑动。
+- `main_shell.dart`：账号卡片改为可点击（`InkWell` + 右箭头）打开资料页；消息 tab 接入 `MessageTab`。
+- `forum_models.dart`：新增 `CreditLogItem`/`PmItem`/`NoticeItem`，补 `UserProfile.copyWith`。
+- `forum_client.dart`：新增 `importCookieHeader`（导入整段 Cookie 请求头并持久化）。
+- `forum_repository.dart`：新增 `loginWithCookie` 与积分/消息/提醒门面方法。
+- `forum_parsers.dart`：新增 `parseCreditLog`/`parsePmList`/`parseNoticeList`。
+- `forum_url_resolver.dart`：新增 `creditLogPath`/`pmPath`/`noticePath`。
+- `AndroidManifest.xml`：新增 `WRITE_EXTERNAL_STORAGE`（maxSdkVersion 28）以支持旧机型外部存储下载。
+
+### 删除 (Removed)
+- 帖子详情标题栏右侧的星号收藏按钮——收藏只保留正文下方操作栏的"收藏"按钮，避免重复入口。
+
+### 修复 (Fixed)
+- **账号显示"点击重试加载账号 / 登录状态已失效"**（账号其实已加载）：根因是 `_checkLoginRequired()` 里"标题含登录 + Discuz"的宽泛判断把资料页（含"确定退出登录？"）误判为登录页。删除该宽泛规则，只认 `id="loginform"` / `name="username"` 等登录表单结构特征。
+- **签到状态加载失败连带清空账号资料**：资料加载与签到状态加载解耦——签到失败不影响账号卡片与积分展示；并为 `UserProfile` 补 `copyWith` 供签到状态独立刷新。
+
+### 验证
+- 数据层 QA（`tool/qa_v180.dart`）全部基于真实抓包样本通过：积分记录 20 条（首条 `每日签到/金钱 +2/2026-12-15 15:29`，支出 4 条）、提醒 1 条（用户组升级）、私信空列表正确、`copyWith` 保留/新增字段正确、付费附件解析（paid=true, price=1 金钱, aid=916512）。
+- 全量静态分析无 error（仅历史遗留 info/warning）。
+
+---
+
 ## [v1.7.0] — 2026-12-15（签到 / 收藏 / 历史 / 回复 + 速览设置 + 展开收起）
 
 > 主题：用户一次反馈 7 项新增 + 5 项 Bug（共 12 项）。再次用登录态 Cookie + 移动 UA 抓全站真实页面，逐项按真实 DOM 与插件 JS 逆向后实现。

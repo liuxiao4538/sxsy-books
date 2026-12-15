@@ -132,6 +132,19 @@ class ForumRepository {
     return profile;
   }
 
+  /// 用浏览器复制的 Cookie 请求头登录：导入会话 → 抓个人中心验证。
+  /// 成功时返回解析出的用户名；失败抛出 ForumRequestException。
+  Future<String> loginWithCookie(String cookieHeader) async {
+    await client.importCookieHeader(cookieHeader);
+    // 抓个人中心：若 Cookie 无效，站点会跳登录页，_checkLoginRequired 会抛 loginRequired
+    final profile = await fetchProfile();
+    if (profile.username.isEmpty) {
+      throw const ForumRequestException(
+          ForumRequestKind.loginRequired, 'Cookie 无效或未登录，请重新复制');
+    }
+    return profile.username;
+  }
+
   /// 签到信息（首页 signin-mbar）
   Future<Map<String, String>> fetchSignInfo() async {
     final html = await client.get(urls.homePath());
@@ -155,15 +168,55 @@ class ForumRepository {
   void _checkLoginRequired(String html) {
     // Discuz 登录页的验证码字段是 JS 动态注入的，原始 HTML 里没有
     // name="seccodeverify"，不能用它判断。改用稳定的登录表单标记。
+    // 注意：不能用"标题含登录+Discuz"这类宽泛判断——资料页含"退出登录"字样会误杀。
+    // 只认登录表单的真实结构特征。
     final isLoginPage = html.contains('id="loginform"') ||
         (html.contains('member.php?mod=logging') &&
-            html.contains('name="username"')) ||
-        (html.contains('<title>') && html.contains('登录') &&
-            html.contains('Discuz'));
+            html.contains('name="username"'));
     if (isLoginPage) {
       throw const ForumRequestException(
           ForumRequestKind.loginRequired, '登录状态已失效，请重新登录');
     }
+  }
+
+  // ---------- 附件下载 ----------
+  /// 下载免费附件到内存（带登录 Cookie），返回 (字节, content-type, 建议文件名)。
+  Future<(List<int>, String, String)> downloadAttachment(
+      ThreadAttachment attachment) async {
+    String path = attachment.path;
+    // 若手上只有 attachpay 链接，尝试还原成 attachment 下载链接（已购附件可直接下）
+    if (path.contains('action=attachpay') && attachment.aid.isNotEmpty) {
+      path = 'forum.php?mod=attachment&aid=${attachment.aid}&mobile=2';
+    }
+    final (bytes, ctype) = await client.downloadBytes(path,
+        referer: client.uri(urls.homePath()).toString());
+    return (bytes, ctype, attachment.name);
+  }
+
+  /// 付费附件的购买页地址（引导浏览器打开，避免在 APP 内误扣费）。
+  String purchaseUrl(ThreadAttachment attachment) {
+    if (attachment.path.contains('action=attachpay')) return attachment.path;
+    return 'forum.php?mod=misc&action=attachpay&aid=${attachment.aid}'
+        '&tid=${attachment.tid}&mobile=2';
+  }
+
+  // ---------- 消息中心 ----------
+  Future<List<CreditLogItem>> fetchCreditLog() async {
+    final html = await client.get(urls.creditLogPath());
+    _checkLoginRequired(html);
+    return parsers.parseCreditLog(html);
+  }
+
+  Future<List<PmItem>> fetchPmList() async {
+    final html = await client.get(urls.pmPath());
+    _checkLoginRequired(html);
+    return parsers.parsePmList(html);
+  }
+
+  Future<List<NoticeItem>> fetchNoticeList() async {
+    final html = await client.get(urls.noticePath());
+    _checkLoginRequired(html);
+    return parsers.parseNoticeList(html);
   }
 
   // ---------- 签到 ----------

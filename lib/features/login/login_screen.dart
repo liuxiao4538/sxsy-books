@@ -36,6 +36,8 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _submitting = false;
   bool _obscure = true;
   bool _captchaRefreshing = false;
+  bool _cookieSubmitting = false;
+  final _cookie = TextEditingController();
 
   @override
   void initState() {
@@ -116,6 +118,85 @@ class _LoginScreenState extends State<LoginScreen> {
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
+  }
+
+  /// 粘贴浏览器 Cookie 请求头登录：导入会话后抓个人中心验证，成功即进入。
+  Future<void> _loginWithCookie() async {
+    final raw = _cookie.text.trim();
+    if (raw.isEmpty) {
+      setState(() => _error = '请先粘贴 Cookie 内容');
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _cookieSubmitting = true;
+      _error = null;
+    });
+    try {
+      final username = await widget.repo.loginWithCookie(raw);
+      if (mounted) {
+        Navigator.of(context).pop(); // 关闭对话框
+        widget.onLoggedIn();
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Cookie 验证成功：$username')));
+      }
+    } on ForumRequestException catch (e) {
+      if (mounted) {
+        setState(() => _error = 'Cookie 验证失败：${e.message}');
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Cookie 验证失败：$e');
+    } finally {
+      if (mounted) setState(() => _cookieSubmitting = false);
+    }
+  }
+
+  void _showCookieDialog() {
+    setState(() => _error = null);
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('使用 Cookie 登录'),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Text(
+              '在电脑浏览器登录网站后，按 F12 → 网络/Network → 刷新页面 → '
+              '任选一个请求 → 请求标头里找到 Cookie，复制整段粘贴到下方。',
+              style: TextStyle(fontSize: 12, height: 1.5),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _cookie,
+              maxLines: 4,
+              minLines: 2,
+              decoration: const InputDecoration(
+                labelText: 'Cookie 请求头',
+                hintText: 'key1=value1; key2=value2; ...',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 10),
+              Text(_error!,
+                  style: const TextStyle(color: Colors.red, fontSize: 12)),
+            ],
+          ]),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+          ElevatedButton(
+            onPressed: _cookieSubmitting ? null : _loginWithCookie,
+            child: _cookieSubmitting
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2))
+                : const Text('验证并登录'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -303,6 +384,14 @@ class _LoginScreenState extends State<LoginScreen> {
         const Divider(),
         const SizedBox(height: 8),
         OutlinedButton.icon(
+          onPressed: _showCookieDialog,
+          icon: const Icon(Icons.cookie_outlined),
+          label: const Text('使用 Cookie 登录'),
+          style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 12)),
+        ),
+        const SizedBox(height: 10),
+        OutlinedButton.icon(
           onPressed: widget.onGuest,
           icon: const Icon(Icons.person_off_outlined),
           label: const Text('游客免登录进入'),
@@ -325,6 +414,7 @@ class _LoginScreenState extends State<LoginScreen> {
     _pass.dispose();
     _captcha.dispose();
     _answer.dispose();
+    _cookie.dispose();
     super.dispose();
   }
 }

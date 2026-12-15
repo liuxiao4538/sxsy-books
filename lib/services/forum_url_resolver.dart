@@ -76,4 +76,14 @@ class ForumUrlResolver {
       'misc.php?mod=seccode&update=$update&idhash=$idhash';
 
   String homePath() => 'forum.php';
+
+  /// 个人中心-积分记录
+  String creditLogPath() =>
+      'home.php?mod=spacecp&ac=credit&op=log&mobile=2';
+
+  /// 个人中心-站内消息
+  String pmPath() => 'home.php?mod=space&do=pm&mobile=2';
+
+  /// 个人中心-提醒
+  String noticePath() => 'home.php?mod=space&do=notice&mobile=2';
 }

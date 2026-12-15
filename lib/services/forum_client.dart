@@ -48,6 +48,32 @@ class ForumClient {
     await prefs.setString(_cookieKey, jsonEncode(_cookieJar));
   }
 
+  /// 导入浏览器 F12/开发者工具复制的整段 Cookie 请求头。
+  /// 形如 `key1=value1; key2=value2`，值中含 `=` 时只按第一个 `=` 切分。
+  /// 返回成功导入的条目数；条目全无效时抛异常。
+  Future<int> importCookieHeader(String raw) async {
+    final parsed = <String, String>{};
+    for (final part in raw.split(';')) {
+      final segment = part.trim();
+      if (segment.isEmpty) continue;
+      final eq = segment.indexOf('=');
+      if (eq <= 0) continue;
+      final key = segment.substring(0, eq).trim();
+      final value = segment.substring(eq + 1).trim();
+      if (key.isEmpty || value.isEmpty) continue;
+      parsed[key] = value;
+    }
+    if (parsed.isEmpty) {
+      throw const ForumRequestException(
+          ForumRequestKind.network, '没有识别到有效的 Cookie，请检查粘贴内容');
+    }
+    _cookieJar
+      ..clear()
+      ..addAll(parsed);
+    await _persistCookies();
+    return parsed.length;
+  }
+
   void _storeCookies(http.Response response) {
     // 用 headersSplitValues 拿到逐个拆好的 Set-Cookie（http≥1.6 支持），
     // 再用 Cookie.fromSetCookieValue 正确解析含逗号日期的 expires 属性，
@@ -133,6 +159,25 @@ class ForumClient {
     } on SocketException catch (e) {
       throw ForumRequestException(ForumRequestKind.network, '网络连接失败：$e');
     }
+  }
+
+  /// 通用二进制下载（不校验图片魔数），用于附件。返回 (字节, Content-Type)。
+  Future<(List<int>, String)> downloadBytes(String path,
+      {String? referer}) async {
+    await _pace();
+    final response =
+        await _http.get(uri(path), headers: _headers(referer: referer));
+    _storeCookies(response);
+    if (response.statusCode != 200) {
+      throw ForumRequestException(
+          ForumRequestKind.network, '附件下载失败(HTTP ${response.statusCode})');
+    }
+    final ctype = response.headers['content-type'] ?? '';
+    if (ctype.contains('text/html')) {
+      throw const ForumRequestException(
+          ForumRequestKind.loginRequired, '附件需要登录后才能下载');
+    }
+    return (response.bodyBytes, ctype);
   }
 
   Future<List<int>> getBytes(String path, {String? referer}) async {

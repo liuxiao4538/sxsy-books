@@ -157,8 +157,18 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Column(
               children: [
                 TabBar(
-                  isScrollable: true,
-                  tabs: feeds.map((f) => Tab(text: f.title)).toList(),
+                  // 固定四栏均分宽度，避免"精华帖子"被挤出屏幕截字；列表仍可左右滑动
+                  isScrollable: false,
+                  labelPadding: EdgeInsets.zero,
+                  tabs: feeds
+                      .map((f) => Tab(
+                            child: Text(
+                              f.title,
+                              style: const TextStyle(fontSize: 12),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ))
+                      .toList(),
                 ),
                 Expanded(
                   child: TabBarView(

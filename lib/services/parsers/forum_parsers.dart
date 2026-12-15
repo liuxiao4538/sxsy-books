@@ -217,28 +217,40 @@ class ForumParsers {
       }
     }
 
-    // 附件（小说资源）
+    // 附件（小说资源）：免费=mod=attachment；付费=action=attachpay + "售价: N 金钱"
     ThreadAttachment? attachment;
-    final att = doc.querySelector('ul.post_attlist li a');
-    if (att != null) {
-      var li = att.parent;
-      while (li != null && li.localName != 'li') li = li.parent;
-      final sizeEl = li?.querySelector('p.pl5');
-      // 找 class 含 link 的 span（html 包对多 class 选择器匹配不稳）
+    final attLi = doc.querySelector('ul.post_attlist li');
+    if (attLi != null) {
       String attName = '';
-      if (li != null) {
-        for (final s in li.querySelectorAll('span')) {
-          if (s.classes.contains('link')) {
-            attName = _clean(s.text);
-            break;
-          }
+      for (final sp in attLi.querySelectorAll('span')) {
+        if (sp.classes.contains('link')) {
+          attName = _clean(sp.text);
+          break;
         }
       }
+      final sizeText = _clean(attLi.querySelector('p.pl5')?.text ?? '');
+      final downloadRe = RegExp(r'下载次数:\s*(\d+)').firstMatch(attLi.text);
+      final priceRe = RegExp(r'售价:\s*([^\[]+)').firstMatch(attLi.text);
+      // 付费附件的 attachpay 链接；免费附件的 mod=attachment 链接
+      final payLink = attLi.querySelector('a[href*="action=attachpay"]');
+      final freeLink = attLi.querySelector('a[href*="mod=attachment"]');
+      final chosen = freeLink ?? payLink ?? attLi.querySelector('a[href]');
+      final href = (chosen?.attributes['href'] ?? '').replaceAll('&amp;', '&');
+      String aid = '', atid = '';
+      final aidM = RegExp(r'aid=(\d+)').firstMatch(href);
+      if (aidM != null) aid = aidM.group(1) ?? '';
+      final tidM = RegExp(r'tid=(\d+)').firstMatch(href);
+      if (tidM != null) atid = tidM.group(1) ?? '';
+      final isPaid = payLink != null || priceRe != null;
       attachment = ThreadAttachment(
         name: attName,
-        path: att.attributes['href'] ?? '',
-        size: _clean(sizeEl?.text ?? ''),
-        downloads: '',
+        path: href,
+        size: sizeText,
+        downloads: downloadRe?.group(1) ?? '',
+        paid: isPaid,
+        price: priceRe != null ? _clean(priceRe.group(1) ?? '') : '',
+        tid: atid,
+        aid: aid,
       );
     }
 
@@ -299,6 +311,85 @@ class ForumParsers {
       registered: registered, lastVisit: lastVisit,
       signedIn: signedIn, signInfo: signInfo, signinPath: signinPath,
     );
+  }
+
+  /// 积分记录：div.home_credit_log > ul > li，每条两个 <p>：
+  /// 第 1 个 p：span 操作名 + span(金钱 xi1/xg1 +/-N)；第 2 个 p：span.txt 说明 + span.mtime 时间。
+  List<CreditLogItem> parseCreditLog(String html) {
+    final doc = html_parser.parse(html);
+    final result = <CreditLogItem>[];
+    for (final li in doc.querySelectorAll('.home_credit_log li, .creditlog li')) {
+      final ps = li.querySelectorAll('p');
+      if (ps.isEmpty) continue;
+      final p1 = ps[0];
+      // 操作名：第一个 p 里的第一个 a（无 a 则取首个子 span 的文本）
+      var action = _clean(p1.querySelector('a')?.text ?? '');
+      if (action.isEmpty) {
+        final spans = p1.querySelectorAll('span');
+        for (final s in spans) {
+          final t = _clean(s.text);
+          if (t.isNotEmpty) {
+            action = t;
+            break;
+          }
+        }
+      }
+      // 变动：含 +N / -N 的 span（xi1 收入 / xg1 支出）
+      var change = '';
+      for (final s in p1.querySelectorAll('span')) {
+        final t = _clean(s.text);
+        if (RegExp(r'[+\-−]\s*\d').hasMatch(t)) {
+          change = t;
+          break;
+        }
+      }
+      var detail = '';
+      var time = '';
+      if (ps.length > 1) {
+        detail = _clean(ps[1].querySelector('.txt')?.text ?? '');
+        time = _clean(ps[1].querySelector('.mtime')?.text ?? '');
+      }
+      if (action.isEmpty && change.isEmpty && detail.isEmpty) continue;
+      result.add(CreditLogItem(
+          action: action, change: change, detail: detail, time: time));
+    }
+    return result;
+  }
+
+  /// 站内私信：#pmlist > ul > li（imglist 通用结构）。
+  List<PmItem> parsePmList(String html) {
+    final doc = html_parser.parse(html);
+    final result = <PmItem>[];
+    for (final li in doc.querySelectorAll('#pmlist li, .imglist li')) {
+      final a = li.querySelector('a[href]');
+      final who = _clean(li.querySelector('.mtit .muser, .mmc, .mtit')?.text ?? '');
+      final summary = _clean(li.querySelector('.mbody, .mtext')?.text ?? '');
+      final time = _clean(li.querySelector('.mtime')?.text ?? '');
+      if (who.isEmpty && summary.isEmpty) continue;
+      result.add(PmItem(
+        who: who,
+        summary: summary,
+        time: time,
+        href: (a?.attributes['href'] ?? '').replaceAll('&amp;', '&'),
+      ));
+    }
+    return result;
+  }
+
+  /// 系统提醒：#notice_ul > ul > li[notice]，p.mbody 正文，p.mtit span 时间。
+  List<NoticeItem> parseNoticeList(String html) {
+    final doc = html_parser.parse(html);
+    final result = <NoticeItem>[];
+    for (final li in doc.querySelectorAll('#notice_ul li, .notice-list li')) {
+      final body = _clean(li.querySelector('.mbody')?.text ?? '');
+      final time = _clean(li.querySelector('.mtit span')?.text ?? '');
+      // 类型从 img alt 或 li 的 class 推断
+      var type = _clean(li.querySelector('.mimg img')?.attributes['alt'] ?? '');
+      if (type.isEmpty) type = '提醒';
+      if (body.isEmpty) continue;
+      result.add(NoticeItem(type: type, body: body, time: time));
+    }
+    return result;
   }
 
   /// 从首页解析签到信息（首页有 signin-mbar）。

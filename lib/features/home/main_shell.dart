@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../models/forum_models.dart';
-import '../../services/blocked_forums_service.dart';
 import '../../services/forum_repository.dart';
 import '../../services/theme_service.dart';
 import '../profile/favorite_tab.dart';
+import '../profile/profile_detail_screen.dart';
+import '../message/message_tab.dart';
 import '../signin/sign_in_screen.dart';
 import '../profile/history_screen.dart';
 import '../profile/reply_screen.dart';
@@ -45,11 +45,7 @@ class _MainShellState extends State<MainShell> {
       HomeScreen(repo: widget.repo),
       FavoriteTab(repo: widget.repo),
       SearchTab(repo: widget.repo),
-      _PlaceholderTab(
-        icon: Icons.mail_outline,
-        title: '消息',
-        desc: '站内私信功能开发中。',
-      ),
+      MessageTab(repo: widget.repo, guest: widget.guest),
       _ProfileTab(
         repo: widget.repo,
         guest: widget.guest,
@@ -83,34 +79,6 @@ class _MainShellState extends State<MainShell> {
         items: _items,
         selectedItemColor: Theme.of(context).colorScheme.primary,
         unselectedItemColor: Colors.grey,
-      ),
-    );
-  }
-}
-
-/// 占位页（收藏/消息）
-class _PlaceholderTab extends StatelessWidget {
-  const _PlaceholderTab(
-      {required this.icon, required this.title, required this.desc});
-  final IconData icon;
-  final String title;
-  final String desc;
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Icon(icon, size: 64, color: Colors.grey),
-          const SizedBox(height: 16),
-          Text(title,
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 8),
-          Text(desc,
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: Colors.grey, height: 1.6)),
-        ]),
       ),
     );
   }
@@ -153,25 +121,12 @@ class _ProfileTabState extends State<_ProfileTab> {
     });
     try {
       final p = await widget.repo.fetchProfile();
-      // 签到信息从首页取
-      final sign = await widget.repo.fetchSignInfo();
+      // 资料一拿到就先渲染，签到信息失败不连带清掉账号
       if (mounted) {
-        setState(() => _profile = UserProfile(
-              username: p.username.isNotEmpty
-                  ? p.username
-                  : (_profile?.username ?? ''),
-              uid: p.uid.isNotEmpty ? p.uid : (_profile?.uid ?? ''),
-              group: p.group.isNotEmpty ? p.group : (_profile?.group ?? ''),
-              credits: p.credits,
-              money: p.money,
-              contribution: p.contribution,
-              registered: p.registered,
-              lastVisit: p.lastVisit,
-              signedIn: (sign['status'] ?? '').contains('已签到') &&
-                  !(sign['status'] ?? '').contains('未签到'),
-              signInfo: sign['meta'] ?? '',
-              signinPath: sign['path'] ?? '',
-            ));
+        setState(() {
+          _profile = p;
+          _error = null;
+        });
       }
     } catch (e) {
       if (mounted) {
@@ -180,6 +135,20 @@ class _ProfileTabState extends State<_ProfileTab> {
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+    // 签到状态独立加载，失败只影响签到卡，不清账号资料
+    try {
+      final sign = await widget.repo.fetchSignInfo();
+      if (mounted && _profile != null) {
+        setState(() {
+          _profile = _profile!.copyWith(
+            signedIn: (sign['status'] ?? '').contains('已签到') &&
+                !(sign['status'] ?? '').contains('未签到'),
+            signInfo: sign['meta'] ?? '',
+            signinPath: sign['path'] ?? '',
+          );
+        });
+      }
+    } catch (_) {}
   }
 
   Future<void> _doSignIn() async {
@@ -200,41 +169,59 @@ class _ProfileTabState extends State<_ProfileTab> {
         padding: const EdgeInsets.all(16),
         children: [
           Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Row(children: [
-                CircleAvatar(
-                  radius: 32,
-                  backgroundColor: Theme.of(context).colorScheme.primaryContainer,
-                  child: Icon(Icons.person,
-                      size: 34,
-                      color: Theme.of(context).colorScheme.onPrimaryContainer),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        widget.guest
-                            ? '游客'
-                            : (p?.username.isNotEmpty == true
-                                ? p!.username
-                                : (_error != null ? '点击重试加载账号' : '正在获取账号…')),
-                        style: const TextStyle(
-                            fontSize: 18, fontWeight: FontWeight.bold)),
-                      const SizedBox(height: 4),
-                      Text(
-                        widget.guest
-                            ? '免登录浏览模式'
-                            : (p?.group.isNotEmpty == true
-                                ? '用户组：${p!.group} · UID ${p.uid.replaceFirst(RegExp(r'^UID'), '')}'
-                                : (_error ?? widget.repo.site.host)),
-                        style: const TextStyle(color: Colors.grey, fontSize: 13)),
-                    ],
+            child: InkWell(
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => ProfileDetailScreen(
+                    repo: widget.repo,
+                    guest: widget.guest,
                   ),
                 ),
-              ]),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Row(children: [
+                  CircleAvatar(
+                    radius: 32,
+                    backgroundColor:
+                        Theme.of(context).colorScheme.primaryContainer,
+                    child: Icon(Icons.person,
+                        size: 34,
+                        color: Theme.of(context)
+                            .colorScheme
+                            .onPrimaryContainer),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          widget.guest
+                              ? '游客'
+                              : (p?.username.isNotEmpty == true
+                                  ? p!.username
+                                  : (_error != null
+                                      ? '点击重试加载账号'
+                                      : '正在获取账号…')),
+                          style: const TextStyle(
+                              fontSize: 18, fontWeight: FontWeight.bold)),
+                        const SizedBox(height: 4),
+                        Text(
+                          widget.guest
+                              ? '免登录浏览模式'
+                              : (p?.group.isNotEmpty == true
+                                  ? '用户组：${p!.group} · UID ${p.uid.replaceFirst(RegExp(r'^UID'), '')}'
+                                  : (_error ?? widget.repo.site.host)),
+                          style: const TextStyle(
+                              color: Colors.grey, fontSize: 13)),
+                      ],
+                    ),
+                  ),
+                  const Icon(Icons.chevron_right, size: 18, color: Colors.grey),
+                ]),
+              ),
             ),
           ),
           if (_error != null)

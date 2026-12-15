@@ -1,5 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:html/parser.dart' as html_parser;
 import 'package:html/dom.dart' as dom;
@@ -313,14 +316,7 @@ class _ThreadDetailScreenState extends State<ThreadDetailScreen> {
         title: Text(widget.title,
             maxLines: 1, overflow: TextOverflow.ellipsis),
         centerTitle: true,
-        actions: [
-          IconButton(
-            icon: Icon(_isFavorite ? Icons.star : Icons.star_border,
-                color: _isFavorite ? Colors.amber : null),
-            tooltip: _isFavorite ? '取消收藏' : '收藏',
-            onPressed: _tid.isEmpty ? null : _toggleFavorite,
-          ),
-        ],
+        // 收藏只保留正文下方的操作栏，标题栏不再放星标
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
@@ -470,14 +466,75 @@ class _ContentImage extends StatelessWidget {
 }
 
 /// 附件下载卡片
-class _AttachmentCard extends StatelessWidget {
+class _AttachmentCard extends StatefulWidget {
   const _AttachmentCard({required this.attachment, required this.repo});
   final ThreadAttachment attachment;
   final ForumRepository repo;
 
   @override
+  State<_AttachmentCard> createState() => _AttachmentCardState();
+}
+
+class _AttachmentCardState extends State<_AttachmentCard> {
+  bool _downloading = false;
+
+  /// 免费附件：APP 内直接下载到手机下载目录，不跳浏览器。
+  Future<void> _download() async {
+    setState(() => _downloading = true);
+    try {
+      final (bytes, _, name) =
+          await widget.repo.downloadAttachment(widget.attachment);
+      // 落到外部存储的 Download 目录（免权限，文件管理器可见）
+      Directory dir;
+      try {
+        final base = await getExternalStorageDirectory();
+        dir = Directory('${base?.path ?? (await getApplicationDocumentsDirectory()).path}/Download');
+      } catch (_) {
+        dir = Directory((await getApplicationDocumentsDirectory()).path);
+      }
+      if (!await dir.exists()) await dir.create(recursive: true);
+      // 清理文件名中的非法字符
+      final safe = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+      final file = File('${dir.path}/$safe');
+      await file.writeAsBytes(bytes, flush: true);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('已下载到：${file.path}'),
+          duration: const Duration(seconds: 5),
+        ));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('下载失败：$e')));
+      }
+    } finally {
+      if (mounted) setState(() => _downloading = false);
+    }
+  }
+
+  /// 付费附件：会真实扣金钱，引导到浏览器购买，APP 不自动扣费。
+  Future<void> _purchase() async {
+    final url = Uri.tryParse(widget.repo.urls.absoluteUrl(widget.repo.purchaseUrl(widget.attachment)));
+    if (url == null) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('购买附件'),
+        content: Text('该附件售价 ${widget.attachment.price}，购买会扣除账户金钱。'
+            '为避免误扣费，将在浏览器中打开购买页，由你确认后完成。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('去购买')),
+        ],
+      ),
+    );
+    if (ok == true) launchUrl(url, mode: LaunchMode.externalApplication);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final uri = Uri.tryParse(repo.urls.absoluteUrl(attachment.path));
+    final att = widget.attachment;
     return Card(
       color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.4),
       child: Padding(
@@ -487,25 +544,42 @@ class _AttachmentCard extends StatelessWidget {
             const Icon(Icons.attach_file, size: 20),
             const SizedBox(width: 8),
             Expanded(
-              child: Text(attachment.name,
+              child: Text(att.name,
                   style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
                   maxLines: 2, overflow: TextOverflow.ellipsis),
             ),
           ]),
           const SizedBox(height: 6),
-          Text(attachment.size,
-              style: const TextStyle(fontSize: 11, color: Colors.grey)),
+          Text(
+            att.paid
+                ? '${att.size}${att.downloads.isNotEmpty ? ' · 下载 ${att.downloads} 次' : ''} · 售价 ${att.price}'
+                : '${att.size}${att.downloads.isNotEmpty ? ' · 下载 ${att.downloads} 次' : ''}',
+            style: const TextStyle(fontSize: 11, color: Colors.grey),
+          ),
           const SizedBox(height: 10),
           SizedBox(
             width: double.infinity,
-            child: ElevatedButton.icon(
-              onPressed: uri != null
-                  ? () => launchUrl(uri, mode: LaunchMode.externalApplication)
-                  : null,
-              icon: const Icon(Icons.download, size: 18),
-              label: const Text('查看/下载附件'),
-            ),
+            child: att.paid
+                ? ElevatedButton.icon(
+                    onPressed: _purchase,
+                    icon: const Icon(Icons.shopping_cart_outlined, size: 18),
+                    label: Text('购买并下载附件（${att.price}）'),
+                  )
+                : ElevatedButton.icon(
+                    onPressed: _downloading ? null : _download,
+                    icon: _downloading
+                        ? const SizedBox(width: 18, height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.download, size: 18),
+                    label: Text(_downloading ? '下载中…' : '查看/下载附件'),
+                  ),
           ),
+          if (att.downloads.isNotEmpty && !att.paid)
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Text('下载到手机 Download 目录',
+                  style: TextStyle(fontSize: 10, color: Colors.grey)),
+            ),
         ]),
       ),
     );
