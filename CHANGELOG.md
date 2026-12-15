@@ -5,6 +5,33 @@
 
 ---
 
+## [v1.5.0] — 2026-12-15（基于真实登录态 DOM 重写解析器）
+
+> 主题：用户提供浏览器 Cookie，首次抓到 sxsy33.com **登录态真实页面**，发现站点是高度定制的移动模板（class 与标准 Discuz 完全不同），据此重写全部解析器。此前解析器按标准 Discuz 模板猜测，选择器全部匹配不到，这是"搜索点击帖子加载不出内容"等问题的真正根因。
+
+### 重大发现
+- 站点为**定制 Discuz 移动模板**，真实 class 与标准模板完全不同：
+  - 首页版块：`a.murl > p.mtit`（非 `#forumlist` 表格）
+  - 主题列表/搜索结果：`li.list`，标题 `.threadlist_tit em`、摘要 `.threadlist_mes`、作者 `.muser .mmc`、时间 `.mtime`、浏览/回复 `.threadlist_foot li(i.dm-eye-fill / i.dm-chat-s-fill)`
+  - 帖子详情：标题 `.view_tit`、楼层 `div.plc[id^=pid]`、正文 `div.postmessage[id^=postmessage_]`（`pid` 数字即楼层 id）
+
+### 修复 (Fixed)
+- **搜索点击帖子无法加载内容（真正根因）**：旧解析器用 `.t_f / #postlist / normalthread_` 等标准 class，真实页面一个都匹配不到 → 全文重写为真实 class，端到端用真实 HTML 验证：版块 23 / 主题 20 / 搜索 20 / 正文正确。
+- **主题列表浏览/回复数恒为 0**：收紧选择器为 `li.list`（原 `.threadlist li` 误匹配内层 li 噪音），数字正确解析（实测 30/30、83/53）。
+- **帖子楼层正文重复**：`postmessage` 是 `div.plc` 的后代，原选择器重复计入两次 → 只遍历楼层容器 `div.plc[id^=pid]`。
+- **时间显示异常**：移除过度清理正则，保留原始时间文本。
+
+### 修改 (Changed)
+- `forum_parsers.dart`：三个解析方法（版块/列表/详情）全部按真实 DOM 重写，保留标准/ wap 模板兜底以支持换站与改版。
+- `forum_models.dart`：`ForumThread` 加 `time` 字段、`ThreadFloor` 加 `pid` 字段（均可选，兼容旧代码）。
+
+### 验证方式升级
+- 用户提供登录态 Cookie → 沙箱内 curl 抓真实页面（登录态有效，`loginform=0`、有 uid 309612）。
+- **直接调用项目 `ForumParsers` 跑真实 HTML**（非 curl 假验证），4 类页面全部解析成功。
+- Cookie 写入 600 权限临时文件，未在对话/源码中暴露。
+
+---
+
 ## [v1.4.0] — 2026-12-15（UI 重构 + 搜索历史 + 游客模式）
 
 > 主题：按用户反馈做界面升级：底部 5 tab、搜索历史、游客免登录、修复搜索帖子加载。

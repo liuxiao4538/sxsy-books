@@ -64,6 +64,7 @@ class ForumThread {
     this.views = 0,
     this.lastPost = '',
     this.isNew = false,
+    this.time = '',
   });
   final String title;
   final String tid;
@@ -73,6 +74,7 @@ class ForumThread {
   final int views;
   final String lastPost;
   final bool isNew;
+  final String time;
 }
 
 class ThreadFloor {
@@ -81,11 +83,13 @@ class ThreadFloor {
     required this.contentHtml,
     required this.floor,
     required this.time,
+    this.pid,
   });
   final String author;
   final String contentHtml;
   final int floor;
   final String time;
+  final String? pid;
 }
 
 class ThreadDetail {

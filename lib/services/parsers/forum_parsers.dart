@@ -1,5 +1,11 @@
-// 页面解析器：基于标准 Discuz! X3.5 默认模板结构。
-// 站点真实内容页需登录后才可见，故选择器以公开模板为准，实际可据页面微调。
+// 页面解析器：已按 sxsy33.com 真实登录态 DOM 校准（定制 Discuz 移动模板）。
+// 采集时间 2026-12-15，真实结构特征：
+//   首页版块：a.murl > p.mtit(版块名) / p.mtxt(描述)，链接 forum.php?mod=forumdisplay&fid=
+//   主题列表：li.list，标题 .threadlist_tit em，摘要 .threadlist_mes，作者 .muser .mmc，
+//             时间 .mtime，浏览/回复 .threadlist_foot li(i.dm-eye-fill=浏览, i.dm-chat-s-fill=回复)
+//   帖子详情：标题 .view_tit，楼层 div.plc[id^=pid]，正文 div.postmessage[id^=postmessage_]，
+//             作者 .authi .z a，时间 .mtime
+// 同时保留对标准 Discuz 默认模板与 wap 模板的兜底，便于换站或站点改版时仍能工作。
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 
@@ -12,111 +18,170 @@ class ForumParsers {
 
   String _clean(String s) => s.replaceAll(RegExp(r'\s+'), ' ').trim();
 
-  /// 解析首页版块列表：标准模板为 #forumlist 下的表格，版块链接 forum.php?mod=forumdisplay&fid=
+  /// 解析首页版块列表。
   List<ForumCategory> parseCategories(String html) {
     final doc = html_parser.parse(html);
     final result = <ForumCategory>[];
     final seen = <String>{};
 
-    // 覆盖多种 Discuz 模板：#forumlist、.forumlist、表格中的版块链接
+    // 真实模板：a.murl > p.mtit，链接带 mod=forumdisplay&fid=
     final links = doc.querySelectorAll(
         'a[href*="mod=forumdisplay"], a[href*="forumdisplay.php"]');
     for (final a in links) {
       final href = a.attributes['href'] ?? '';
       final fid = urls.fidFromHref(href);
-      final name = _clean(a.text);
-      if (fid == null || name.isEmpty || name.length > 40) continue;
+      if (fid == null) continue;
+      final name = _clean(a.querySelector('p.mtit')?.text ?? a.text);
+      if (name.isEmpty || name.length > 40) continue;
       if (!seen.add(fid)) continue;
       result.add(ForumCategory(name: name, fid: fid));
     }
     return result;
   }
 
-  /// 解析版块主题列表：标准模板 tbody[id^="normalthread_"]、a.xst 为标题。
+  /// 解析版块主题列表 / 搜索结果（两者共用 threadlist_* 结构）。
   List<ForumThread> parseThreadList(String html) {
     final doc = html_parser.parse(html);
     final result = <ForumThread>[];
+    final seen = <String>{};
 
-    final rows = doc.querySelectorAll('tbody[id^="normalthread_"]');
-    if (rows.isNotEmpty) {
-      for (final row in rows) {
-        final titleEl = row.querySelector('a.xst, th a[href*="viewthread"], th a[href*="thread-"]');
-        if (titleEl == null) continue;
-        final href = titleEl.attributes['href'] ?? '';
-        final tid = urls.tidFromHref(href) ??
-            (row.attributes['id']?.replaceFirst('normalthread_', ''));
-        if (tid == null) continue;
-        final author = _clean(row.querySelector('td.author a, .author a')?.text ?? '');
-        final replyView = _clean(row.querySelector('td.num, .num')?.text ?? '');
-        final nums = RegExp(r'(\d+)').allMatches(replyView).toList();
-        final isNew = row.querySelector('img[src*="new"]') != null;
-        result.add(ForumThread(
-          title: _clean(titleEl.text),
-          tid: tid,
-          url: urls.absoluteUrl(href),
-          author: author,
-          replies: nums.isNotEmpty ? int.tryParse(nums[0].group(1) ?? '') ?? 0 : 0,
-          views: nums.length > 1 ? int.tryParse(nums[1].group(1) ?? '') ?? 0 : 0,
-          isNew: isNew,
-        ));
+    // 真实模板：li.list 条目（主题列表页与搜索结果页通用）。
+    // 不要用 .threadlist li（会误匹配内层标签/统计 li 造成噪音）。
+    final items = doc.querySelectorAll('li.list');
+    for (final item in items) {
+      // 标题链接：指向 viewthread 的 a（包着 .threadlist_tit）
+      dom.Element? titleLink;
+      for (final a in item.querySelectorAll('a[href*="viewthread"]')) {
+        if (a.querySelector('.threadlist_tit') != null ||
+            urls.isThreadHref(a.attributes['href'] ?? '')) {
+          titleLink = a;
+          break;
+        }
       }
-      return result;
-    }
+      if (titleLink == null) continue;
+      final href = titleLink.attributes['href'] ?? '';
+      final tid = urls.tidFromHref(href);
+      if (tid == null || !seen.add(tid)) continue;
 
-    // WAP/simple 模板兜底：普通链接列表
+      final title = _clean(titleLink.querySelector('.threadlist_tit')?.text ??
+          titleLink.text);
+      if (title.isEmpty) continue;
+
+      final author = _clean(item.querySelector('.muser .mmc, .sxsy-thread-author a')?.text ?? '');
+      final time = _clean(item.querySelector('.mtime')?.text ?? '');
+      // 底部统计：先浏览(dm-eye-fill) 后回复(dm-chat-s-fill)
+      int views = 0, replies = 0;
+      final foot = item.querySelector('.threadlist_foot');
+      if (foot != null) {
+        final eye = foot.querySelector('i.dm-eye-fill')?.parent?.text;
+        final chat = foot.querySelector('i.dm-chat-s-fill')?.parent?.text;
+        views = int.tryParse(_clean(eye ?? '').replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+        replies = int.tryParse(_clean(chat ?? '').replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+      }
+
+      result.add(ForumThread(
+        title: title,
+        tid: tid,
+        url: urls.absoluteUrl(href),
+        author: author,
+        replies: replies,
+        views: views,
+        time: time,
+        isNew: false,
+      ));
+    }
+    if (result.isNotEmpty) return result;
+
+    // 标准 Discuz 默认模板兜底：tbody[id^=normalthread_]
+    final rows = doc.querySelectorAll('tbody[id^="normalthread_"]');
+    for (final row in rows) {
+      final titleEl = row.querySelector('a.xst, th a[href*="viewthread"], th a[href*="thread-"]');
+      if (titleEl == null) continue;
+      final href = titleEl.attributes['href'] ?? '';
+      final tid = urls.tidFromHref(href) ??
+          (row.attributes['id']?.replaceFirst('normalthread_', ''));
+      if (tid == null) continue;
+      final isNew = row.querySelector('img[src*="new"]') != null;
+      result.add(ForumThread(
+        title: _clean(titleEl.text), tid: tid,
+        url: urls.absoluteUrl(href), isNew: isNew,
+      ));
+    }
+    if (result.isNotEmpty) return result;
+
+    // wap 模板兜底：所有主题链接
     for (final a in doc.querySelectorAll('a[href]')) {
       final href = a.attributes['href'] ?? '';
       if (!urls.isThreadHref(href)) continue;
       final tid = urls.tidFromHref(href);
       final title = _clean(a.text);
-      if (tid == null || title.isEmpty) continue;
-      result.add(ForumThread(
-          title: title, tid: tid, url: urls.absoluteUrl(href)));
+      if (tid == null || title.isEmpty || !seen.add(tid)) continue;
+      result.add(ForumThread(title: title, tid: tid, url: urls.absoluteUrl(href)));
     }
     return result;
   }
 
-  /// 解析帖子详情：标准模板 #postlist 下 div[id^="post_"]。
+  /// 解析帖子详情。
   ThreadDetail parseThreadDetail(String html, String fallbackTitle) {
     final doc = html_parser.parse(html);
     final title = _clean(
-        doc.querySelector('#threadtitle h1, h1.ts, .threadtitle h1')?.text ??
+        doc.querySelector('.view_tit, #threadtitle h1, h1.ts, .threadtitle h1')?.text ??
             fallbackTitle);
 
     final floors = <ThreadFloor>[];
-    // 覆盖 PC 模板(#postlist>div[id^=post_])、移动模板(.post/.pl)、wap 模板等多种结构
-    var posts = doc.querySelectorAll(
-        '#postlist > div[id^="post_"], #postlist .post, .post, .pl, div[id^="post_"]');
-    if (posts.isEmpty) {
-      // 兜底：直接找所有正文容器
-      posts = doc.querySelectorAll('.t_fsz, .postcontent, td.t_f');
-    }
+
+    // 真实模板：每个楼层是一个 div.plc[id^=pid]，正文在其内部的 div.postmessage。
+    // 只遍历楼层容器，不要再把 postmessage 本身当楼层（否则正文重复）。
+    final posts = doc.querySelectorAll('div.plc[id^="pid"]');
     for (final post in posts) {
+      final content = post.querySelector('.postmessage, div[id^="postmessage_"]');
+      if (content == null) continue;
       final author = _clean(
-          post.querySelector('.authi a, .author a, a.xw1, .pl .authi a')?.text ?? '');
-      // 正文容器可能就是 post 本身，也可能在内部
-      dom.Element? content = post.querySelector('.t_f, .postcontent, td.t_f, .pct, .message');
-      if (content == null &&
-          (post.classes.contains('t_f') ||
-              post.classes.contains('postcontent') ||
-              post.localName == 'td')) {
-        content = post;
+          post.querySelector('.authi .z a, .authi a, .author a, a.xw1')?.text ?? '');
+      // .mtime 含图标数字+时间文本，保留原文（如 "10 分钟前 / 2026-12-15"）
+      final time = _clean(post.querySelector('.mtime')?.text ?? '');
+      final pid = post.attributes['id'] ?? '';
+      final numStr = RegExp(r'\d+').firstMatch(pid)?.group(0);
+
+      // 清理正文：移除"我来回答/悬赏/标签"等交互块，只保留正文HTML
+      var bodyHtml = content.innerHtml;
+      for (final sel in ['.reward', '.tags', '.mt10', 'script', 'style']) {
+        for (final el in content.querySelectorAll(sel)) el.remove();
       }
-      final time = _clean(post.querySelector('.authi .xw1, .postinfo, .pti')?.text ?? '');
-      final id = post.attributes['id'] ?? '';
-      final floor = int.tryParse(id.replaceFirst(RegExp(r'post_'), '')) ?? floors.length + 1;
-      // 仍找不到专门正文容器时，用 post 自身内容兜底（避免整帖丢失）
-      final html = content?.innerHtml ?? post.innerHtml;
-      if (html.trim().isEmpty) continue;
+      bodyHtml = content.innerHtml;
+      if (bodyHtml.trim().isEmpty) continue;
       floors.add(ThreadFloor(
         author: author,
-        contentHtml: html,
-        floor: floor,
+        contentHtml: bodyHtml,
+        floor: floors.length + 1,
         time: time,
+        pid: numStr,
       ));
     }
 
-    // 回复表单的 formhash 与 action
+    // 标准/其他模板兜底
+    if (floors.isEmpty) {
+      var alt = doc.querySelectorAll('#postlist > div[id^="post_"], .post, .t_fsz, .postcontent, td.t_f');
+      for (final post in alt) {
+        dom.Element? content = post.querySelector('.t_f, .postcontent, td.t_f, .pct, .message');
+        if (content == null &&
+            (post.classes.contains('t_f') ||
+                post.classes.contains('postcontent') ||
+                post.localName == 'td')) {
+          content = post;
+        }
+        final html = content?.innerHtml ?? post.innerHtml;
+        if (html.trim().isEmpty) continue;
+        floors.add(ThreadFloor(
+          author: _clean(post.querySelector('.authi a, .author a, a.xw1')?.text ?? ''),
+          contentHtml: html,
+          floor: floors.length + 1,
+          time: _clean(post.querySelector('.authi .xw1, .postinfo, .pti')?.text ?? ''),
+        ));
+      }
+    }
+
+    // 回复表单 formhash 与 action
     var replyFormhash = '';
     var replyPath = '';
     final replyForm = doc.querySelector('form[id*="postform"], #postform, form[action*="reply"]');
