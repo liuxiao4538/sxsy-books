@@ -9,7 +9,10 @@ import 'parsers/forum_parsers.dart';
 import 'profile_cache_service.dart';
 import 'purchased_attachment_service.dart';
 import 'reply_service.dart';
+import 'settings_prefs_service.dart';
 import 'sign_in_service.dart';
+import 'site_settings_service.dart';
+import 'thread_note_service.dart';
 
 class ForumRepository {
   ForumRepository({ForumSite? site})
@@ -34,6 +37,9 @@ class ForumRepository {
   HistoryService get history => HistoryService.instance;
   ProfileCacheService get profileCache => ProfileCacheService.instance;
   PurchasedAttachmentService get purchased => PurchasedAttachmentService.instance;
+  SettingsPrefsService get prefs => SettingsPrefsService.instance;
+  SiteSettingsService get siteSettings => SiteSettingsService.instance;
+  ThreadNoteService get notes => ThreadNoteService.instance;
 
   Future<void> init() async {
     await client.restoreCookies();
@@ -43,6 +49,9 @@ class ForumRepository {
       reply.init(),
       profileCache.init(),
       purchased.init(),
+      prefs.init(),
+      siteSettings.init(),
+      notes.init(),
     ]);
   }
 

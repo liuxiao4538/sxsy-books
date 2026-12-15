@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'services/download_dir_service.dart';
 import 'services/forum_repository.dart';
 import 'services/search_history_service.dart';
+import 'services/settings_prefs_service.dart';
 import 'services/theme_service.dart';
 import 'features/login/login_screen.dart';
 import 'features/home/main_shell.dart';
@@ -79,25 +80,35 @@ class _SxsyAppState extends State<SxsyApp> {
     return ValueListenableBuilder<ThemeMode>(
       valueListenable: ThemeService.instance.mode,
       builder: (context, themeMode, _) {
-        return MaterialApp(
-          debugShowCheckedModeBanner: false,
-          title: '尚香书苑',
-          theme: _buildTheme(Brightness.light),
-          darkTheme: _buildTheme(Brightness.dark),
-          themeMode: themeMode,
-          home: _checking
-              ? const Scaffold(body: Center(child: CircularProgressIndicator()))
-              : (_loggedIn || _guest)
-                  ? MainShell(
-                      repo: widget.repo,
-                      guest: _guest,
-                      onExit: _exitToLogin,
-                    )
-                  : LoginScreen(
-                      repo: widget.repo,
-                      onLoggedIn: _onLoggedIn,
-                      onGuest: _enterGuest,
-                    ),
+        return ValueListenableBuilder<double>(
+          valueListenable: SettingsPrefsService.instance.fontScale,
+          builder: (context, scale, _) {
+            return MaterialApp(
+              debugShowCheckedModeBanner: false,
+              title: '尚香书苑',
+              theme: _buildTheme(Brightness.light),
+              darkTheme: _buildTheme(Brightness.dark),
+              themeMode: themeMode,
+              builder: (ctx, child) => MediaQuery(
+                data: MediaQuery.of(ctx).copyWith(
+                    textScaler: TextScaler.linear(scale)),
+                child: child ?? const SizedBox.shrink(),
+              ),
+              home: _checking
+                ? const Scaffold(body: Center(child: CircularProgressIndicator()))
+                : (_loggedIn || _guest)
+                    ? MainShell(
+                        repo: widget.repo,
+                        guest: _guest,
+                        onExit: _exitToLogin,
+                      )
+                    : LoginScreen(
+                        repo: widget.repo,
+                        onLoggedIn: _onLoggedIn,
+                        onGuest: _enterGuest,
+                      ),
+            );
+          },
         );
       },
     );

@@ -13,6 +13,7 @@ import '../../services/download_channel.dart';
 import '../../services/download_dir_service.dart';
 import '../../services/favorite_service.dart';
 import '../../services/forum_repository.dart';
+import '../../services/settings_prefs_service.dart';
 
 /// 版块主题列表
 class ThreadListScreen extends StatefulWidget {
@@ -34,12 +35,31 @@ class _ThreadListScreenState extends State<ThreadListScreen> {
   List<ForumThread> _threads = [];
   int _page = 1;
   bool _loading = true;
+  bool _loadingMore = false;
+  bool _noMore = false;
   String? _error;
+  final _scroll = ScrollController();
+
+  bool get _autoLoad => SettingsPrefsService.instance.autoLoadNext;
 
   @override
   void initState() {
     super.initState();
+    _scroll.addListener(_onScroll);
     _load();
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (!_autoLoad || _loading || _loadingMore || _noMore || _error != null) {
+      return;
+    }
+    if (_scroll.position.extentAfter < 200) _loadNext();
   }
 
   Future<void> _load({int page = 1}) async {
@@ -47,6 +67,7 @@ class _ThreadListScreenState extends State<ThreadListScreen> {
       _loading = true;
       _error = null;
       _page = page;
+      _noMore = false;
     });
     try {
       final r = await widget.repo.fetchThreads(widget.fid, page: page);
@@ -55,6 +76,30 @@ class _ThreadListScreenState extends State<ThreadListScreen> {
       setState(() => _error = '$e');
     } finally {
       setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _loadNext() async {
+    if (_loadingMore || _noMore) return;
+    setState(() => _loadingMore = true);
+    final next = _page + 1;
+    try {
+      final r = await widget.repo.fetchThreads(widget.fid, page: next);
+      if (r.isEmpty) {
+        setState(() => _noMore = true);
+      } else {
+        setState(() {
+          _threads = [
+            ..._threads,
+            ...r.where((t) => !_threads.any((x) => x.url == t.url)),
+          ];
+          _page = next;
+        });
+      }
+    } catch (_) {
+      // 自动加载失败静默处理，用户仍可手动翻页
+    } finally {
+      setState(() => _loadingMore = false);
     }
   }
 
@@ -74,10 +119,28 @@ class _ThreadListScreenState extends State<ThreadListScreen> {
               : _threads.isEmpty
                   ? const Center(child: Text('暂无主题'))
                   : ListView.separated(
+                      controller: _scroll,
                       itemCount: _threads.length + 1,
                       separatorBuilder: (_, __) => const Divider(height: 1),
                       itemBuilder: (_, i) {
-                        if (i == _threads.length) return _pager();
+                        if (i == _threads.length) {
+                          if (_autoLoad) {
+                            if (_loadingMore) {
+                              return const Padding(
+                                padding: EdgeInsets.all(16),
+                                child: Center(child: CircularProgressIndicator()),
+                              );
+                            }
+                            if (_noMore) {
+                              return const Padding(
+                                padding: EdgeInsets.all(16),
+                                child: Center(child: Text('没有更多了')),
+                              );
+                            }
+                            return const SizedBox(height: 24);
+                          }
+                          return _pager();
+                        }
                         final t = _threads[i];
                         return ListTile(
                           title: Text(t.title,
@@ -466,35 +529,99 @@ class _InlineText extends StatelessWidget {
 }
 
 /// 正文内图片（用网络图片，失败显示占位）
-class _ContentImage extends StatelessWidget {
+class _ContentImage extends StatefulWidget {
   const _ContentImage({required this.src});
   final String src;
 
   @override
-  Widget build(BuildContext context) {
-    final uri = Uri.tryParse(src);
-    final url = (uri != null && uri.hasScheme)
-        ? src
-        : 'https://sxsy33.com/${src.replaceFirst(RegExp(r'^\./|^/'), '')}';
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(6),
-        child: Image.network(
-          url,
-          fit: BoxFit.contain,
-          loadingBuilder: (_, child, progress) => progress == null
-              ? child
-              : const SizedBox(
-                  height: 120, child: Center(child: CircularProgressIndicator())),
-          errorBuilder: (_, __, ___) => Container(
-            height: 80,
-            color: Colors.grey.withValues(alpha: 0.1),
-            child: const Center(
-                child: Icon(Icons.broken_image, color: Colors.grey)),
-          ),
+  State<_ContentImage> createState() => _ContentImageState();
+}
+
+class _ContentImageState extends State<_ContentImage> {
+  final _prefs = SettingsPrefsService.instance;
+  bool _revealed = false;
+
+  bool get _isGif => widget.src.toLowerCase().contains('.gif');
+
+  void _openViewer(String url) {
+    showDialog(
+      context: context,
+      builder: (_) => Dialog(
+        backgroundColor: Colors.black,
+        insetPadding: const EdgeInsets.all(8),
+        child: InteractiveViewer(
+          child: Image.network(url, fit: BoxFit.contain),
         ),
       ),
+    );
+  }
+
+  Widget _image(String url) => Image.network(
+        url,
+        fit: BoxFit.contain,
+        gaplessPlayback: true,
+        loadingBuilder: (_, child, progress) => progress == null
+            ? child
+            : const SizedBox(
+                height: 120, child: Center(child: CircularProgressIndicator())),
+        errorBuilder: (_, __, ___) => Container(
+          height: 80,
+          color: Colors.grey.withValues(alpha: 0.1),
+          child: const Center(child: Icon(Icons.broken_image, color: Colors.grey)),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final uri = Uri.tryParse(widget.src);
+    final url = (uri != null && uri.hasScheme)
+        ? widget.src
+        : 'https://sxsy33.com/${widget.src.replaceFirst(RegExp(r'^\./|^/'), '')}';
+    final manual = _prefs.imageLoadMode == 'manual';
+    final viewerOnlyGif = _isGif && _prefs.gifMode == 'viewer';
+
+    Widget body;
+    if (viewerOnlyGif && !_revealed) {
+      // 仅在查看器播放：正文里显示占位，点击进入全屏查看器才加载动图。
+      body = GestureDetector(
+        onTap: () => _openViewer(url),
+        child: Container(
+          height: 120,
+          color: Colors.grey.withValues(alpha: 0.15),
+          child: const Center(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.gif, size: 32, color: Colors.grey),
+              SizedBox(height: 6),
+              Text('动图 · 点击查看', style: TextStyle(color: Colors.grey)),
+            ]),
+          ),
+        ),
+      );
+    } else if (manual && !_revealed) {
+      body = GestureDetector(
+        onTap: () => setState(() => _revealed = true),
+        child: Container(
+          height: 120,
+          color: Colors.grey.withValues(alpha: 0.15),
+          child: const Center(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.image_outlined, size: 32, color: Colors.grey),
+              SizedBox(height: 6),
+              Text('点击查看图片', style: TextStyle(color: Colors.grey)),
+            ]),
+          ),
+        ),
+      );
+    } else {
+      body = GestureDetector(
+        onTap: viewerOnlyGif ? () => _openViewer(url) : null,
+        child: _image(url),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: ClipRRect(borderRadius: BorderRadius.circular(6), child: body),
     );
   }
 }

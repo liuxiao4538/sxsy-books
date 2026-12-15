@@ -153,6 +153,41 @@ class ThreadAttachment {
   final String aid;
 }
 
+/// 帖子备注与标签（本地）
+class ThreadNote {
+  const ThreadNote({
+    required this.tid,
+    required this.title,
+    this.tags = const [],
+    this.note = '',
+    required this.addedAt,
+  });
+  final String tid;
+  final String title;
+  final List<String> tags;
+  final String note;
+  final int addedAt;
+
+  Map<String, dynamic> toJson() => {
+        'tid': tid,
+        'title': title,
+        'tags': tags,
+        'note': note,
+        'addedAt': addedAt,
+      };
+  factory ThreadNote.fromJson(Map<String, dynamic> j) => ThreadNote(
+        tid: (j['tid'] ?? '').toString(),
+        title: (j['title'] ?? '').toString(),
+        tags: (j['tags'] is List)
+            ? (j['tags'] as List).map((e) => e.toString()).toList()
+            : <String>[],
+        note: (j['note'] ?? '').toString(),
+        addedAt: (j['addedAt'] is int)
+            ? j['addedAt'] as int
+            : int.tryParse('${j['addedAt']}') ?? 0,
+      );
+}
+
 /// 用户资料（我的页）
 class UserProfile {
   const UserProfile({
