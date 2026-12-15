@@ -274,7 +274,9 @@ class _ThreadDetailScreenState extends State<ThreadDetailScreen> {
     final children = <Widget>[];
     if (hasAtt) {
       children.add(_AttachmentCard(
-          attachment: detail.attachment!, repo: widget.repo));
+          attachment: detail.attachment!,
+          repo: widget.repo,
+          tid: widget.repo.urls.tidFromHref(widget.url) ?? ''));
     }
     for (final f in detail.floors) {
       children.add(_FloorCard(floor: f));
@@ -499,9 +501,11 @@ class _ContentImage extends StatelessWidget {
 
 /// 附件下载卡片
 class _AttachmentCard extends StatefulWidget {
-  const _AttachmentCard({required this.attachment, required this.repo});
+  const _AttachmentCard(
+      {required this.attachment, required this.repo, this.tid = ''});
   final ThreadAttachment attachment;
   final ForumRepository repo;
+  final String tid;
 
   @override
   State<_AttachmentCard> createState() => _AttachmentCardState();
@@ -556,7 +560,8 @@ class _AttachmentCardState extends State<_AttachmentCard> {
     setState(() => _downloading = true);
     Map<String, String>? info;
     try {
-      info = await widget.repo.fetchAttachPayInfo(widget.attachment);
+      info = await widget.repo.fetchAttachPayInfo(widget.attachment,
+          tid: widget.tid);
     } catch (e) {
       setState(() => _downloading = false);
       _toast('读取购买信息失败：$e');
@@ -588,8 +593,9 @@ class _AttachmentCardState extends State<_AttachmentCard> {
 
     setState(() => _downloading = true);
     try {
-      final (bytes, _, name) =
-          await widget.repo.purchaseAndDownload(widget.attachment, info);
+      final (bytes, _, name) = await widget.repo.purchaseAndDownload(
+          widget.attachment, info,
+          tid: widget.tid);
       final path = await _saveBytes(bytes, name);
       _toast('购买成功，已下载到：$path');
     } catch (e) {

@@ -203,12 +203,15 @@ class ForumRepository {
   /// 读取付费附件的购买确认信息（售价/余额/表单字段），供 UI 二次确认展示。
   /// 返回 {action, formhash, referer, aid, price, balance}。
   Future<Map<String, String>> fetchAttachPayInfo(
-      ThreadAttachment attachment) async {
+      ThreadAttachment attachment, {String tid = ''}) async {
+    final effTid = tid.isNotEmpty ? tid : attachment.tid;
+    // 必须带 autodl=1：站点只在"购买并下载"模式下，把真实下载链接
+    // （base64 复合 aid）注入到按钮 onclick 的 sessionStorage 里，供提取。
     final path = 'forum.php?mod=misc&action=attachpay&aid=${attachment.aid}'
-        '&tid=${attachment.tid}&mobile=2';
+        '&tid=$effTid&autodl=1&mobile=2';
     final html = await client.get(path,
         referer: client.uri(urls.threadDetailPath(
-                'forum.php?mod=viewthread&tid=${attachment.tid}')).toString());
+                'forum.php?mod=viewthread&tid=$effTid')).toString());
     _checkLoginRequired(html);
     final info = parsers.parseAttachPayForm(html);
     if (info == null) {
@@ -223,10 +226,12 @@ class ForumRepository {
   /// 返回 (字节, content-type, 文件名)。购买会真实扣费，调用方必须先二次确认。
   Future<(List<int>, String, String)> purchaseAndDownload(
     ThreadAttachment attachment,
-    Map<String, String> info,
-  ) async {
+    Map<String, String> info, {
+    String tid = '',
+  }) async {
+    final effTid = tid.isNotEmpty ? tid : attachment.tid;
     final action = info['action'] ??
-        'forum.php?mod=misc&action=attachpay&tid=${attachment.tid}';
+        'forum.php?mod=misc&action=attachpay&tid=$effTid';
     final fields = <String, String>{
       'formhash': info['formhash'] ?? '',
       'referer': info['referer'] ?? '',
@@ -253,11 +258,38 @@ class ForumRepository {
       throw ForumRequestException(ForumRequestKind.forbidden,
           msg.isEmpty ? '购买失败，可能余额不足或附件无效' : msg);
     }
-    // 已购买：走 attachment 下载
-    final dlPath = 'forum.php?mod=attachment&aid=${attachment.aid}&mobile=2';
-    final (bytes, ctype) = await client.downloadBytes(dlPath,
-        referer: info['referer']);
-    return (bytes, ctype, attachment.name);
+    // 已购买：优先用购买页提供的真实下载链接（base64 复合 aid，带时效性）。
+    // 站点只认这个复合 aid，纯数字 aid 会返回"该附件无法读取"HTML。
+    // 兜底顺序：购买页 downloadUrl → 帖子页自带 path（已购时是 base64 链接）→ 纯数字 aid
+    var dlPath = (info['downloadUrl'] ?? '').trim();
+    if (dlPath.isEmpty && attachment.path.contains('mod=attachment')) {
+      dlPath = attachment.path;
+    }
+    if (dlPath.isEmpty) {
+      dlPath = 'forum.php?mod=attachment&aid=${attachment.aid}&mobile=2';
+    }
+    try {
+      final (bytes, ctype) =
+          await client.downloadBytes(dlPath, referer: info['referer']);
+      return (bytes, ctype, attachment.name);
+    } on ForumRequestException catch (first) {
+      // 购买刚完成，购买页里的 base64 aid（带时间戳）可能已过期。
+      // 重抓帖子页——已购后帖子页会给出最新的 base64 下载链接，再试一次。
+      if (effTid.isEmpty) rethrow;
+      try {
+        final freshHtml = await client.get(
+            'forum.php?mod=viewthread&tid=$effTid&mobile=2');
+        final fresh = parsers.parseThreadDetail(freshHtml, '');
+        final freshPath = fresh.attachment?.path ?? '';
+        if (freshPath.contains('mod=attachment') &&
+            freshPath != dlPath) {
+          final (bytes, ctype) = await client.downloadBytes(freshPath,
+              referer: info['referer']);
+          return (bytes, ctype, attachment.name);
+        }
+      } catch (_) {}
+      rethrow;
+    }
   }
 
   // ---------- 消息中心 ----------

@@ -389,6 +389,17 @@ class ForumParsers {
       if (label.contains('售价')) price = value;
       if (label.contains('余额')) balance = value;
     }
+    // 关键：站点的真实附件下载链接（aid 是 base64 复合串，带时效性）藏在
+    // "购买并下载"按钮的 onclick → sessionStorage.sxsy_autodl.u 里。
+    // 必须提取它；用纯数字 aid 拼的 URL 站点不认，会返回"该附件无法读取"。
+    String downloadUrl = '';
+    final autodlM = RegExp(
+            r"""mod=attachment&(?:amp;)?aid=([A-Za-z0-9%]+={0,2})""")
+        .firstMatch(html);
+    if (autodlM != null) {
+      downloadUrl =
+          'forum.php?mod=attachment&aid=${autodlM.group(1)}&mobile=2';
+    }
     return {
       'action': action,
       'formhash': val('formhash'),
@@ -396,6 +407,7 @@ class ForumParsers {
       'aid': val('aid'),
       'price': price,
       'balance': balance,
+      'downloadUrl': downloadUrl,
     };
   }
 

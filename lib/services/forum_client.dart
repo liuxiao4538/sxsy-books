@@ -161,6 +161,27 @@ class ForumClient {
     }
   }
 
+  /// 从 Discuz 提示页里提取用户可读的提示文字（jump_c / alert / mbn 区）。
+  String _extractHtmlNotice(String html) {
+    final patterns = [
+      RegExp(r'<div class="jump_c[^"]*">(.*?)</div>', dotAll: true),
+      RegExp(r"""alert\(\s*['"]([^'"]+)['"]""", dotAll: true),
+      RegExp(r'<p[^>]*class="[^"]*mbn[^"]*"[^>]*>(.*?)</p>', dotAll: true),
+      RegExp(r'<div[^>]*class="[^"]*mbn[^"]*"[^>]*>(.*?)</div>', dotAll: true),
+    ];
+    for (final re in patterns) {
+      for (final m in re.allMatches(html)) {
+        var t = m.group(1) ?? '';
+        t = t.replaceAll(RegExp(r'<[^>]+>'), ' ');
+        t = t.replaceAll(RegExp(r'\s+'), ' ').trim();
+        // 去掉"点击这里返回上一页"之类的导航尾巴
+        t = t.replaceFirst(RegExp(r'\s*\[?\s*点击这里.*$'), '');
+        if (t.isNotEmpty && t.length <= 80) return t;
+      }
+    }
+    return '';
+  }
+
   /// 通用二进制下载（不校验图片魔数），用于附件。返回 (字节, Content-Type)。
   Future<(List<int>, String)> downloadBytes(String path,
       {String? referer}) async {
@@ -174,8 +195,12 @@ class ForumClient {
     }
     final ctype = response.headers['content-type'] ?? '';
     if (ctype.contains('text/html')) {
-      throw const ForumRequestException(
-          ForumRequestKind.loginRequired, '附件需要登录后才能下载');
+      // 未登录 / 未购买 / 附件无效都会返回 HTML 提示页，不能一律报"需要登录"。
+      // 提取站点真实提示（如"该附件无法读取""抱歉，您没有权限下载"）给用户。
+      final msg = _extractHtmlNotice(utf8.decode(response.bodyBytes,
+          allowMalformed: true));
+      throw ForumRequestException(ForumRequestKind.loginRequired,
+          msg.isEmpty ? '附件下载失败：站点返回了页面而非文件' : msg);
     }
     return (response.bodyBytes, ctype);
   }
