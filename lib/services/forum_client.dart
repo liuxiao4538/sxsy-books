@@ -129,11 +129,20 @@ class ForumClient {
     final response = await _http.get(uri(path),
         headers: _headers(referer: referer));
     _storeCookies(response);
-    if (response.statusCode != 200 ||
-        String.fromCharCodes(response.bodyBytes.take(5)) != '\x89PNG') {
-      throw ForumRequestException(ForumRequestKind.network, '验证码加载失败');
+    // 校验 PNG 魔数前 4 字节 89 50 4E 47（\x89PNG）。
+    // 之前误写成 take(5) != '\x89PNG'（4 字符），导致永远判定失败 → 图片恒为 null。
+    final bytes = response.bodyBytes;
+    final isPng = bytes.length >= 4 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47;
+    if (response.statusCode != 200 || !isPng) {
+      throw ForumRequestException(
+          ForumRequestKind.network,
+          '验证码加载失败(HTTP ${response.statusCode}, ${bytes.length}B)');
     }
-    return response.bodyBytes;
+    return bytes;
   }
 
   String _decode(http.Response response) {
